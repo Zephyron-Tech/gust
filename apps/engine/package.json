@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@gust/contracts": "workspace:*",
-    "@hono/node-server": "2.1.6",
+    "@hono/node-server": "2.1.11",
     "dockerode": "5.0.1",
     "hono": "4.13.13",
     "zod": "4.6.7"
@@ -22,6 +22,6 @@
     "@types/node": "24.19.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
