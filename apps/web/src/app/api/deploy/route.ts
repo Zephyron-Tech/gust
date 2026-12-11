@@ -7,6 +7,7 @@ import { GithubDeployError, serviceForToken, spendToken } from '@/lib/github-dep
 import { githubClaims, TokenError } from '@/lib/github-oidc';
 import { deploymentUrl } from '@/lib/public-url';
 import { evictForPullRequest } from '@/lib/pull-requests';
+import { rateLimit } from '@/lib/rate-limit';
 
 const body = z.object({
   service: z.string().regex(/^[a-z0-9-]+$/),
@@ -18,6 +19,9 @@ const body = z.object({
 // .github/actions/deploy). Authenticated by the workflow's OIDC token, not by
 // a session.
 export async function POST(req: Request) {
+  // Before the token check: a flood of bad tokens must not cost a JWKS fetch each.
+  const limited = rateLimit(req, 'deploy', 30);
+  if (limited) return limited;
   let claims: Awaited<ReturnType<typeof githubClaims>>;
   try {
     claims = await githubClaims(req);

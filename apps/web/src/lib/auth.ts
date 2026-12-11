@@ -14,6 +14,7 @@ import { nextCookies } from 'better-auth/next-js';
 import { genericOAuth } from 'better-auth/plugins/generic-oauth';
 import { eq } from 'drizzle-orm';
 
+import { IP_HEADERS, requestIp } from './rate-limit';
 import { effectiveRole, forgetRoleCheck } from './role-check';
 import { type Role, roleFromGroups } from './roles';
 
@@ -36,9 +37,6 @@ function withAuthentikRole(data: Record<string, unknown>) {
   if (!role) throw new APIError('FORBIDDEN', { message: 'Your Authentik account is not in a Gust group.' });
   return { data: { ...data, role } };
 }
-
-/** The client's address as Traefik passed it on. Never a header value a client can set past Traefik. */
-export const IP_HEADERS = ['x-real-ip', 'x-forwarded-for'];
 
 async function audit(actor: string, action: string, detail: Record<string, unknown>) {
   await db
@@ -176,13 +174,8 @@ function eqId(id: string) {
   return eq(user.id, id);
 }
 
-/** First address in the client IP headers, as Better Auth reads it. */
-export function clientIp(headers: Headers): string | null {
-  for (const h of IP_HEADERS) {
-    const v = headers.get(h)?.split(',')[0]?.trim();
-    if (v) return v.slice(0, 64);
-  }
-  return null;
+function clientIp(headers: Headers): string {
+  return requestIp(new Request('http://gust.invalid', { headers }));
 }
 
 /**

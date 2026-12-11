@@ -6,6 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { signatureValid } from '@/lib/github-webhook';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +27,9 @@ const OPEN_ACTIONS = ['opened', 'reopened', 'synchronize'];
 const NO_CONTENT = () => new Response(null, { status: 204 });
 
 export async function POST(req: Request) {
+  // GitHub sends from a pool of addresses; a busy repo stays far below this.
+  const limited = rateLimit(req, 'github-webhook', 120);
+  if (limited) return limited;
   const secret = process.env.GITHUB_WEBHOOK_SECRET;
   if (!secret) return Response.json({ error: 'The webhook secret is not set on this server' }, { status: 503 });
 
