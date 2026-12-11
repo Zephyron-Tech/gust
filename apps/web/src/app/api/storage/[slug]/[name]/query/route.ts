@@ -12,24 +12,18 @@ const body = z.object({
   write: z.boolean().default(false),
 });
 
-// Members may read; changing data needs an admin and `write: true`. A read runs in a READ ONLY
-// transaction, so Postgres itself refuses anything that would change data.
+// Admins only, reads included: a query reads an app's user data. Changing data also needs
+// `write: true`; without it the query runs in a READ ONLY transaction, so Postgres itself refuses
+// anything that would change data.
 export async function POST(req: Request, { params }: Ctx) {
-  const write =
-    (
-      await req
-        .clone()
-        .json()
-        .catch(() => null)
-    )?.write === true;
-  const u = await requireUser(req, write ? 'admin' : undefined);
+  const u = await requireUser(req, 'admin');
   if (u instanceof Response) return u;
   const { slug, name } = await params;
   const row = await readyPostgres(slug, name);
   if (row instanceof Response) return row;
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: parsed.error.issues[0]?.message ?? 'Invalid request' }, { status: 400 });
-  const { sql } = parsed.data;
+  const { sql, write } = parsed.data;
 
   // The audit names the database and the mode, never the text or the result: both can hold secrets.
   await db.insert(auditEvents).values({

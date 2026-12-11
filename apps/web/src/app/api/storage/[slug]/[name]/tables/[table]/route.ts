@@ -5,8 +5,9 @@ import { dbError, readyPostgres } from '../../guard';
 
 type Ctx = { params: Promise<{ slug: string; name: string; table: string }> };
 
+// Admins only: the rows of an app's database are its users' data.
 export async function GET(req: Request, { params }: Ctx) {
-  const u = await requireUser(req);
+  const u = await requireUser(req, 'admin');
   if (u instanceof Response) return u;
   const { slug, name, table } = await params;
   const row = await readyPostgres(slug, name);

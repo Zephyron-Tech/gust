@@ -1,8 +1,9 @@
 import { requireUser } from '@/lib/auth';
 import { engineFetch, sse } from '@/lib/engine-server';
 
+// Admins only: app logs can carry tokens, emails and other data members should not read.
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const u = await requireUser(req);
+  const u = await requireUser(req, 'admin');
   if (u instanceof Response) return u;
   const { id } = await params;
   if (!/^[a-f0-9]{12,64}$/.test(id)) return Response.json({ error: 'Invalid container id' }, { status: 400 });

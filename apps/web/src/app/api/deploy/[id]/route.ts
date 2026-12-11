@@ -3,11 +3,15 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { githubClaims, TokenError } from '@/lib/github-oidc';
 import { deploymentUrl } from '@/lib/public-url';
+import { rateLimit } from '@/lib/rate-limit';
 
 // The workflow polls this until its deploy is live or failed, so the GitHub
 // job ends with the deploy's outcome. A token sees only deploys of its own
 // repository.
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  // Workflows poll every few seconds; this leaves room for several at once.
+  const limited = rateLimit(req, 'deploy-status', 240);
+  if (limited) return limited;
   let repository: string;
   try {
     ({ repository } = await githubClaims(req));

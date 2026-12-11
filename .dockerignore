@@ -4,10 +4,23 @@
 **/dist
 **/coverage
 **/*.tsbuildinfo
+**/.vitest
 **/.env
 **/.env.*
 !**/.env.example
 **/.dev-oidc
 .git
+.github
 .claude
 .DS_Store
+**/*.log
+
+# Local data that must never end up in the image: database dumps, update
+# requests, keys and certificates.
+apps/worker/backups
+**/backups
+**/requests
+**/*.dump
+**/*.sql.gz
+**/*.pem
+**/*.key

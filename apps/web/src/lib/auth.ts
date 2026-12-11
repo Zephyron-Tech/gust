@@ -6,14 +6,19 @@ import 'server-only';
 // - The break-glass account (email and password), for when Authentik itself
 //   is down. Self sign-up is off; the account is created with
 //   `pnpm --filter @gust/web auth:break-glass`.
-import { account, db, session, user, verification } from '@gust/db';
+import { account, auditEvents, db, session, user, verification } from '@gust/db';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { nextCookies } from 'better-auth/next-js';
 import { genericOAuth } from 'better-auth/plugins/generic-oauth';
+import { eq } from 'drizzle-orm';
+
+import { IP_HEADERS, requestIp } from './rate-limit';
+import { effectiveRole, forgetRoleCheck } from './role-check';
+import { type Role, roleFromGroups } from './roles';
 
 const authentik = process.env.AUTHENTIK_ISSUER && process.env.AUTHENTIK_CLIENT_ID;
-const adminGroup = process.env.GUST_ADMIN_GROUP ?? 'gust-admin';
 
 export const authentikEnabled = Boolean(authentik);
 
@@ -21,14 +26,23 @@ export const authentikEnabled = Boolean(authentik);
 // user input (input: false keeps people from setting their own role). So the
 // role from the Authentik groups is noted here by email and written by the
 // user create/update hooks that run right after, in the same callback.
-const authentikRoles = new Map<string, Role>();
+// `null` marks someone in no Gust group: the hook refuses the sign-in.
+const authentikRoles = new Map<string, Role | null>();
 
 function withAuthentikRole(data: Record<string, unknown>) {
   const email = typeof data.email === 'string' ? data.email.toLowerCase() : null;
-  const role = email ? authentikRoles.get(email) : undefined;
-  if (!email || !role) return;
+  if (!email || !authentikRoles.has(email)) return;
+  const role = authentikRoles.get(email);
   authentikRoles.delete(email);
+  if (!role) throw new APIError('FORBIDDEN', { message: 'Your Authentik account is not in a Gust group.' });
   return { data: { ...data, role } };
+}
+
+async function audit(actor: string, action: string, detail: Record<string, unknown>) {
+  await db
+    .insert(auditEvents)
+    .values({ actor, action, target: 'gust:sign-in', detail })
+    .catch((e: Error) => console.error(`audit ${action} failed: ${e.message}`));
 }
 
 export const auth = betterAuth({
@@ -42,19 +56,84 @@ export const auth = betterAuth({
       role: { type: 'string', required: false, defaultValue: 'member', input: false },
     },
   },
+  // A session lasts 24 hours from sign-in and is not extended by activity, so
+  // everyone signs in again (through Authentik) at least once a day. No cookie
+  // cache: every request reads the session from the database, so a revoked
+  // session ends at once. The role is re-read on top (see currentUser).
   session: {
-    expiresIn: 60 * 60 * 24 * 7,
-    updateAge: 60 * 60 * 24,
-    cookieCache: { enabled: true, maxAge: 60 * 5 },
+    expiresIn: 60 * 60 * 24,
+    disableSessionRefresh: true,
+    cookieCache: { enabled: false },
   },
   databaseHooks: {
     user: {
       create: { before: async (data) => withAuthentikRole(data) },
       update: { before: async (data) => withAuthentikRole(data) },
     },
+    session: {
+      create: {
+        after: async (s) => {
+          // The groups were just read at sign-in; the next check starts from them.
+          forgetRoleCheck(s.userId);
+          const [u] = await db.select({ email: user.email, role: user.role }).from(user).where(eqId(s.userId));
+          await audit(u?.email ?? s.userId, 'auth.sign-in', { role: u?.role, ip: s.ipAddress ?? null });
+        },
+      },
+    },
   },
-  advanced: { cookiePrefix: 'gust' },
-  rateLimit: { enabled: true, window: 60, max: 30 },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== '/sign-out') return;
+      const s = await getSessionFromCtx(ctx).catch(() => null);
+      if (s) await audit(s.user.email, 'auth.sign-out', {});
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      // Failed password sign-ins. The detail names the address tried and where from, never the password.
+      if (ctx.path === '/sign-in/email' && ctx.context.returned instanceof APIError) {
+        const email = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase().slice(0, 200) : null;
+        await audit(email ?? 'unknown', 'auth.sign-in-failed', {
+          method: 'password',
+          status: ctx.context.returned.status,
+          ip: ctx.request ? clientIp(ctx.request.headers) : null,
+        });
+      }
+      // A failed Authentik callback ends in a redirect to the login page with ?error=.
+      if (ctx.path.startsWith('/callback/')) {
+        const r = ctx.context.returned;
+        // Someone in no Gust group (refused by the user hooks above): back to the login page, which says why.
+        if (r instanceof APIError && r.status === 'FORBIDDEN') {
+          await audit('unknown', 'auth.sign-in-failed', {
+            method: 'authentik',
+            error: 'not_in_gust_group',
+            ip: ctx.request ? clientIp(ctx.request.headers) : null,
+          });
+          return new Response(null, { status: 302, headers: { location: '/login?error=not_in_gust_group' } });
+        }
+        const location = r instanceof APIError ? (r.headers as Headers | undefined)?.get?.('location') : null;
+        const error = location ? new URL(location, 'http://x').searchParams.get('error') : null;
+        if (error) {
+          await audit('unknown', 'auth.sign-in-failed', {
+            method: 'authentik',
+            error: error.slice(0, 100),
+            ip: ctx.request ? clientIp(ctx.request.headers) : null,
+          });
+        }
+      }
+    }),
+  },
+  advanced: { cookiePrefix: 'gust', ipAddress: { ipAddressHeaders: IP_HEADERS } },
+  // Per client address, in memory (one web process). Password sign-in: 5 tries
+  // a minute; the Authentik start and callback: 20 a minute.
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 60,
+    customRules: {
+      '/sign-in/email': { window: 60, max: 5 },
+      '/sign-in/social': { window: 60, max: 20 },
+      '/callback/*': { window: 60, max: 20 },
+    },
+  },
   plugins: [
     ...(authentik
       ? [
@@ -66,13 +145,13 @@ export const auth = betterAuth({
                 discoveryUrl: `${process.env.AUTHENTIK_ISSUER?.replace(/\/$/, '')}/.well-known/openid-configuration`,
                 clientId: process.env.AUTHENTIK_CLIENT_ID as string,
                 clientSecret: process.env.AUTHENTIK_CLIENT_SECRET,
-                scopes: ['openid', 'profile', 'email'],
+                // offline_access: Authentik issues a refresh token, used to re-read the groups (role-check.ts).
+                scopes: ['openid', 'profile', 'email', 'offline_access'],
                 pkce: true,
                 overrideUserInfo: true,
                 mapProfileToUser: (profile) => {
                   if (typeof profile.email === 'string') {
-                    const admin = Array.isArray(profile.groups) && profile.groups.includes(adminGroup);
-                    authentikRoles.set(profile.email.toLowerCase(), admin ? 'admin' : 'member');
+                    authentikRoles.set(profile.email.toLowerCase(), roleFromGroups(profile.groups));
                   }
                   // The avatar Authentik sends, only when it is an https address. Updated at each sign-in.
                   const picture =
@@ -88,15 +167,30 @@ export const auth = betterAuth({
   ],
 });
 
-export type Role = 'admin' | 'member';
+export type { Role };
 export type SessionUser = { id: string; name: string; email: string; role: Role };
 
-/** The signed-in user for a request, or null. */
+function eqId(id: string) {
+  return eq(user.id, id);
+}
+
+function clientIp(headers: Headers): string {
+  return requestIp(new Request('http://gust.invalid', { headers }));
+}
+
+/**
+ * The signed-in user for a request, or null. The session and the user row are
+ * read from the database on every call; for Authentik users the role is also
+ * re-checked against Authentik every few minutes (role-check.ts), and a user
+ * Authentik no longer lets in is signed out.
+ */
 export async function currentUser(headers: Headers): Promise<SessionUser | null> {
-  const s = await auth.api.getSession({ headers });
+  const s = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
   if (!s) return null;
   const u = s.user as typeof s.user & { role?: string };
-  return { id: u.id, name: u.name, email: u.email, role: u.role === 'admin' ? 'admin' : 'member' };
+  const role = await effectiveRole(u, u.role === 'admin' ? 'admin' : 'member');
+  if (!role) return null;
+  return { id: u.id, name: u.name, email: u.email, role };
 }
 
 /**
