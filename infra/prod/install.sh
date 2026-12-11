@@ -188,9 +188,9 @@ chmod 600 "$GUST_DIR/.env"
 
 say "Files from the image"
 cid="$(docker create "$GUST_IMAGE")"
-mkdir -p "$GUST_DIR/traefik" "$GUST_DIR/backups"
+mkdir -p "$GUST_DIR/traefik/dynamic" "$GUST_DIR/backups"
 docker cp "$cid:/gust/infra/prod/compose.yml" "$GUST_DIR/compose.yml"
-docker cp "$cid:/gust/infra/prod/traefik/dynamic.yml" "$GUST_DIR/traefik/dynamic.yml"
+docker cp "$cid:/gust/infra/prod/traefik/dynamic/gust.yml" "$GUST_DIR/traefik/dynamic/gust.yml"
 docker cp "$cid:/gust/infra/prod/gust" "$GUST_DIR/gust"
 docker rm "$cid" >/dev/null
 chmod +x "$GUST_DIR/gust"

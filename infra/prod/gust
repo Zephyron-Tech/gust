@@ -49,9 +49,10 @@ sync_files() {
   img="$(image)"
   img="${img:-ghcr.io/zephyron-tech/gust:latest}"
   cid="$(docker create "$img")"
-  mkdir -p traefik
+  mkdir -p traefik/dynamic
   docker cp "$cid:/gust/infra/prod/compose.yml" compose.yml
-  docker cp "$cid:/gust/infra/prod/traefik/dynamic.yml" traefik/dynamic.yml
+  docker cp "$cid:/gust/infra/prod/traefik/dynamic/gust.yml" traefik/dynamic/gust.yml
+  rm -f traefik/dynamic.yml
   docker cp "$cid:/gust/infra/prod/gust" gust.new
   docker rm "$cid" >/dev/null
   chmod +x gust.new && mv gust.new gust

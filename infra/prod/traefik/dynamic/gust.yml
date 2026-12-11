@@ -1,0 +1,30 @@
+# Routes for Gust itself. Apps deployed through Gust get theirs from the
+# engine (HTTP provider); Authentik's are in authentik.yml next to this file
+# (written by `gust authentik install`). Domains come from GUST_DOMAIN and
+# REGISTRY_DOMAIN.
+http:
+  routers:
+    gust:
+      rule: Host(`{{ env "GUST_DOMAIN" }}`)
+      entryPoints: [websecure]
+      service: gust
+      tls: { certResolver: le }
+    registry:
+      rule: Host(`{{ env "REGISTRY_DOMAIN" }}`)
+      entryPoints: [websecure]
+      service: registry
+      tls: { certResolver: le }
+    # Traefik's API on the unpublished :8080, for the engine only: it checks that a
+    # draining container has left the load balancer. Apps on gust_edge can reach
+    # Traefik too, so the router also requires the gust_control subnet.
+    traefik-api:
+      rule: PathPrefix(`/api`) && ClientIP(`{{ env "GUST_CONTROL_SUBNET" }}`)
+      entryPoints: [traefik]
+      service: api@internal
+  services:
+    gust:
+      loadBalancer:
+        servers: [{ url: http://web:3100 }]
+    registry:
+      loadBalancer:
+        servers: [{ url: http://zot:5000 }]
