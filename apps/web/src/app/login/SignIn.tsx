@@ -13,6 +13,7 @@ const authentikErrors: Record<string, string> = {
   account_not_linked: 'This email already belongs to another Gust account.',
   state_mismatch: 'The sign-in took too long or was opened in another window. Try again.',
   please_restart_the_process: 'The sign-in took too long or was opened in another window. Try again.',
+  not_in_gust_group: 'Your Authentik account is not in a Gust group. Ask an admin to add you to gust-member or gust-admin.',
 };
 
 function authentikMessage(code: string) {

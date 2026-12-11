@@ -47,12 +47,12 @@ export function parseDumpName(file: string): { database: string; at: Date } | nu
  */
 export async function backupFiles(databases: Map<string, string>): Promise<BackupRow[]> {
   const dir = backupDir();
-  const names = await readdir(dir).catch(() => [] as string[]);
+  const names = await readdir(/*turbopackIgnore: true*/ dir).catch(() => [] as string[]);
   const rows: BackupRow[] = [];
   for (const file of names) {
     const parsed = parseDumpName(file);
     if (!parsed || !databases.has(parsed.database)) continue;
-    const size = await stat(`${dir}/${file}`).catch(() => null);
+    const size = await stat(/*turbopackIgnore: true*/ `${dir}/${file}`).catch(() => null);
     if (!size?.isFile()) continue;
     rows.push({ at: parsed.at, database: parsed.database, name: databases.get(parsed.database) ?? '', file, bytes: size.size });
   }

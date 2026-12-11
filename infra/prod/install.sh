@@ -398,6 +398,8 @@ env_secret BREAK_GLASS_PASSWORD "$(randpw 24)"
 # Optional alerts, set by hand in this file; kept across reruns.
 grep -q '^DISCORD_WEBHOOK_URL=' "$ENV_FILE" 2>/dev/null || env_set DISCORD_WEBHOOK_URL ""
 grep -q '^HEARTBEAT_URL=' "$ENV_FILE" 2>/dev/null || env_set HEARTBEAT_URL ""
+# healthchecks.io ping URL for the 5-minute dead-man switch (docs/monitoring.md).
+grep -q '^HEALTHCHECKS_URL=' "$ENV_FILE" 2>/dev/null || env_set HEALTHCHECKS_URL ""
 run chmod 600 "$ENV_FILE"
 if [ ${#ENV_CHANGED[@]} -gt 0 ]; then echo "  set: ${ENV_CHANGED[*]}"; else echo "  unchanged"; fi
 
@@ -405,7 +407,9 @@ say "Files from the image"
 if dry; then echo "    would copy compose.yml, traefik/dynamic/gust.yml, authentik/, lib/ and gust out of $GUST_IMAGE"
 else
   cid="$(docker create "$GUST_IMAGE")"
-  mkdir -p "$GUST_DIR/traefik/dynamic" "$GUST_DIR/backups" "$GUST_DIR/state"
+  mkdir -p "$GUST_DIR/traefik/dynamic" "$GUST_DIR/backups" "$GUST_DIR/state" "$GUST_DIR/requests"
+  # The image runs as node (uid 1000): the worker writes dumps, web writes update requests.
+  chown 1000:1000 "$GUST_DIR/backups" "$GUST_DIR/requests"
   docker cp "$cid:/gust/infra/prod/gust" "$GUST_DIR/gust"
   docker rm "$cid" >/dev/null
   chmod +x "$GUST_DIR/gust"
@@ -431,9 +435,31 @@ unit() { # unit <name> ; content on stdin
 if [ "$SKIP_SYSTEM" != 1 ]; then
   say "gust command, nightly backup, systemd units"
   run ln -sf "$GUST_DIR/gust" /usr/local/bin/gust
-  put /etc/cron.d/gust-backup 644 <<EOF || true
-15 3 * * * root GUST_DIR=$GUST_DIR /usr/local/bin/gust backup >/dev/null 2>&1
+  # Nightly backup: gust-backup.timer, 03:15 Europe/Prague (lib/backup.sh). Removes the old cron line.
+  if [ -d /run/systemd/system ]; then run "$GUST_DIR/gust" backup install-timer
+  else put /etc/cron.d/gust-backup 644 <<EOF || true
+15 3 * * * root GUST_DIR=$GUST_DIR /usr/local/bin/gust backup nightly >/dev/null 2>&1
 EOF
+  fi
+  # The Mac Mini keeps a reverse tunnel open to this user for the off-site copy
+  # (docs/disaster-recovery.md). No shell, only a listener on 127.0.0.1:2222.
+  if ! id gust-tunnel >/dev/null 2>&1; then run useradd --system --create-home --shell /usr/sbin/nologin gust-tunnel; fi
+  if ! dry; then
+    install -d -m 700 -o gust-tunnel -g gust-tunnel "$(getent passwd gust-tunnel | cut -d: -f6)/.ssh"
+    if put /etc/ssh/sshd_config.d/10-gust-tunnel.conf 644 <<'EOF'; then
+Match User gust-tunnel
+  AllowTcpForwarding remote
+  PermitListen 127.0.0.1:2222
+  PermitTTY no
+  X11Forwarding no
+  AllowAgentForwarding no
+# Ends the block so nothing read after this file is limited to gust-tunnel.
+Match all
+EOF
+      if sshd -t 2>/dev/null; then systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+      else rm -f /etc/ssh/sshd_config.d/10-gust-tunnel.conf; warn "sshd rejected the gust-tunnel settings; removed them."; fi
+    fi
+  fi
   if [ -d /run/systemd/system ]; then
     UNITS_CHANGED=0
     # Runs gust requests-run whenever the web UI creates install or check in requests/.

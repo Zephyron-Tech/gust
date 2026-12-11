@@ -26,7 +26,7 @@ const EXPECTED: Record<string, Level> = {
   'GET /api/deploy/[id]': 'public', // GitHub OIDC token
   'POST /api/github/webhook': 'public', // HMAC signature
   'GET /api/deployments': 'member',
-  'POST /api/deployments': 'member', // TODO(W1): deploy and rollback must be admin
+  'POST /api/deployments': 'admin',
   'GET /api/deployments/[id]': 'member',
   'GET /api/engine/containers': 'member',
   'GET /api/engine/logs/[id]': 'admin',
@@ -59,7 +59,9 @@ const EXPECTED: Record<string, Level> = {
   'DELETE /api/projects/[slug]/icon': 'admin',
   'POST /api/projects/[slug]/power': 'admin',
   'POST /api/projects/[slug]/registry': 'admin',
+  'GET /api/registry/tags': 'member',
   'DELETE /api/registry/tags': 'admin',
+  'POST /api/projects/[slug]/databases/[id]/replace': 'admin',
   'GET /api/server/metrics': 'member',
   'GET /api/sessions': 'admin',
   'DELETE /api/sessions/[id]': 'admin',

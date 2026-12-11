@@ -26,8 +26,9 @@ vi.mock('./engine', () => ({
       .where(eq(deployments.state, 'live'));
     const containers = live
       .filter((d) => !d.serviceId.startsWith(`svc_${slug}_`) || runningHere.has(d.id))
-      .map((d) => ({ state: 'running', deployment: d.id }));
-    return Response.json(containers);
+      .map((d) => ({ id: `c_${d.id}`, state: 'running', status: 'Up', health: 'healthy', restartCount: 0, deployment: d.id }));
+    // Same shape as the engine's GET /v1/monitor.
+    return Response.json({ containers });
   },
 }));
 
@@ -68,7 +69,7 @@ const run = () => reconcile((l) => lines.push(l));
 
 describe.skipIf(!hasDb)('reconcile', () => {
   beforeAll(async () => {
-    await db.insert(projects).values({ id: `prj_${slug}`, slug, repo: `test/${slug}`, domain: `${slug}.gust.test`, engine: true });
+    await db.insert(projects).values({ id: `prj_${slug}`, slug, repo: `test/${slug}`, domain: `${slug}.gust.test` });
     for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
       await db
         .insert(services)

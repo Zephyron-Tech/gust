@@ -50,7 +50,7 @@ const audit = () => db.select().from(auditEvents).where(eq(auditEvents.target, t
 
 describe.skipIf(!hasDb)('env routes', () => {
   beforeAll(async () => {
-    await db.insert(projects).values({ id: `prj_${slug}`, slug, repo: `test/${slug}`, domain: `${slug}.gust.test`, engine: true });
+    await db.insert(projects).values({ id: `prj_${slug}`, slug, repo: `test/${slug}`, domain: `${slug}.gust.test` });
     await db
       .insert(services)
       .values({ id: `svc_${slug}_${service}`, projectId: `prj_${slug}`, name: service, type: 'app', image: `${slug}/web`, port: 8080 });

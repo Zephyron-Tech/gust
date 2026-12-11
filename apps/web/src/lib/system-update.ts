@@ -12,11 +12,11 @@ const dir = () => process.env.GUST_REQUESTS_DIR ?? '/gust-requests';
 
 /** The last status the host wrote; the log only when asked (admins). */
 export async function readUpdateStatus(withLog: boolean): Promise<UpdateStatus> {
-  const raw = await fs.readFile(path.join(dir(), 'status.json'), 'utf8').catch(() => null);
+  const raw = await fs.readFile(path.join(/*turbopackIgnore: true*/ dir(), 'status.json'), 'utf8').catch(() => null);
   const status = parseStatus(raw);
   if (withLog) {
     status.log = await fs
-      .readFile(path.join(dir(), 'update.log'), 'utf8')
+      .readFile(path.join(/*turbopackIgnore: true*/ dir(), 'update.log'), 'utf8')
       .then(tailLog)
       .catch(() => '');
   }
@@ -32,7 +32,7 @@ export async function requestUpdate(kind: RequestKind): Promise<RequestResult> {
   if (!verdict.ok) return verdict;
   try {
     // 'wx' fails when the same request is already waiting, so a double click queues once.
-    await fs.writeFile(path.join(dir(), kind), new Date().toISOString(), { flag: 'wx' });
+    await fs.writeFile(path.join(/*turbopackIgnore: true*/ dir(), kind), new Date().toISOString(), { flag: 'wx' });
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'EEXIST') return { ok: false, status: 409, error: 'Already requested. Wait for it to run' };

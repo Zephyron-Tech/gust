@@ -38,45 +38,41 @@ Every handler under `apps/web/src/app/api`. `apps/web/src/app/api/roles.test.ts`
 checks this table against the code and fails when a route is added without
 an entry. Pages check the session in `(app)/layout.tsx`.
 
-| Route                                                                   | Method                             | Needs                                                    |
-| ----------------------------------------------------------------------- | ---------------------------------- | -------------------------------------------------------- |
-| `/api/auth/*`                                                           | GET, POST                          | public (Better Auth; rate limited)                       |
-| `/api/deploy`                                                           | POST                               | GitHub OIDC token; 30/min per address                    |
-| `/api/deploy/:id`                                                       | GET                                | GitHub OIDC token; 240/min                               |
-| `/api/github/webhook`                                                   | POST                               | HMAC signature; 120/min                                  |
-| `/api/deployments`                                                      | GET                                | member                                                   |
-| `/api/deployments`                                                      | POST (deploy, rollback)            | **member today, must be admin** (owned by W1, see below) |
-| `/api/deployments/:id`                                                  | GET                                | member                                                   |
-| `/api/engine/containers`                                                | GET                                | member                                                   |
-| `/api/engine/logs/:id`                                                  | GET (log stream)                   | admin                                                    |
-| `/api/github/repos`, `/api/github/repos/:owner/:name`                   | GET                                | admin                                                    |
-| `/api/observed`                                                         | GET                                | member                                                   |
-| `/api/observed/:project/restart`                                        | POST                               | admin                                                    |
-| `/api/projects`                                                         | GET / POST                         | member / admin                                           |
-| `/api/projects/:slug`                                                   | PATCH, DELETE                      | admin                                                    |
-| `/api/projects/:slug/:service/domains`                                  | GET / POST                         | member / admin                                           |
-| `/api/projects/:slug/:service/domains/:host`                            | DELETE                             | admin                                                    |
-| `/api/projects/:slug/:service/env`                                      | GET (names, secrets masked) / POST | member / admin                                           |
-| `/api/projects/:slug/:service/env/:id`                                  | PUT, DELETE                        | admin                                                    |
-| `/api/projects/:slug/:service/env/:id/reveal`                           | POST                               | admin                                                    |
-| `/api/projects/:slug/:service/power`, `/api/projects/:slug/power`       | POST                               | admin                                                    |
-| `/api/projects/:slug/databases`                                         | GET / POST                         | member / admin                                           |
-| `/api/projects/:slug/databases/:id` (+ `backup`, `rotate`), `…/restore` | DELETE, POST                       | admin                                                    |
-| `/api/projects/:slug/icon`                                              | GET / PUT, POST, DELETE            | member / admin                                           |
-| `/api/projects/:slug/registry`                                          | POST                               | admin                                                    |
-| `/api/registry/tags`                                                    | DELETE                             | admin                                                    |
-| `/api/server/metrics`                                                   | GET                                | member                                                   |
-| `/api/sessions`                                                         | GET                                | admin                                                    |
-| `/api/sessions/:id`                                                     | DELETE                             | admin                                                    |
-| `/api/storage/:slug/:name/tables`, `…/tables/:table`                    | GET (rows)                         | admin                                                    |
-| `/api/storage/:slug/:name/query`                                        | POST (read or write)               | admin                                                    |
-| `/api/system/cleanup`                                                   | GET / POST                         | member / admin                                           |
-| `/api/system/update`                                                    | GET / POST                         | member / admin                                           |
-| `/api/system/update/check`                                              | POST                               | admin                                                    |
-
-Open item: `POST /api/deployments` (deploy and rollback from the UI) still accepts
-members. The file belongs to another workstream; the fix is
-`requireUser(req, 'admin')` there and `'admin'` in `roles.test.ts`.
+| Route                                                                                | Method                             | Needs                                 |
+| ------------------------------------------------------------------------------------ | ---------------------------------- | ------------------------------------- |
+| `/api/auth/*`                                                                        | GET, POST                          | public (Better Auth; rate limited)    |
+| `/api/deploy`                                                                        | POST                               | GitHub OIDC token; 30/min per address |
+| `/api/deploy/:id`                                                                    | GET                                | GitHub OIDC token; 240/min            |
+| `/api/github/webhook`                                                                | POST                               | HMAC signature; 120/min               |
+| `/api/deployments`                                                                   | GET                                | member                                |
+| `/api/deployments`                                                                   | POST (deploy, rollback)            | admin                                 |
+| `/api/deployments/:id`                                                               | GET                                | member                                |
+| `/api/engine/containers`                                                             | GET                                | member                                |
+| `/api/engine/logs/:id`                                                               | GET (log stream)                   | admin                                 |
+| `/api/github/repos`, `/api/github/repos/:owner/:name`                                | GET                                | admin                                 |
+| `/api/observed`                                                                      | GET                                | member                                |
+| `/api/observed/:project/restart`                                                     | POST                               | admin                                 |
+| `/api/projects`                                                                      | GET / POST                         | member / admin                        |
+| `/api/projects/:slug`                                                                | PATCH, DELETE                      | admin                                 |
+| `/api/projects/:slug/:service/domains`                                               | GET / POST                         | member / admin                        |
+| `/api/projects/:slug/:service/domains/:host`                                         | DELETE                             | admin                                 |
+| `/api/projects/:slug/:service/env`                                                   | GET (names, secrets masked) / POST | member / admin                        |
+| `/api/projects/:slug/:service/env/:id`                                               | PUT, DELETE                        | admin                                 |
+| `/api/projects/:slug/:service/env/:id/reveal`                                        | POST                               | admin                                 |
+| `/api/projects/:slug/:service/power`, `/api/projects/:slug/power`                    | POST                               | admin                                 |
+| `/api/projects/:slug/databases`                                                      | GET / POST                         | member / admin                        |
+| `/api/projects/:slug/databases/:id` (+ `backup`, `rotate`), `…/restore`, `…/replace` | DELETE, POST                       | admin                                 |
+| `/api/projects/:slug/icon`                                                           | GET / PUT, POST, DELETE            | member / admin                        |
+| `/api/projects/:slug/registry`                                                       | POST                               | admin                                 |
+| `/api/registry/tags`                                                                 | GET / DELETE                       | member / admin                        |
+| `/api/server/metrics`                                                                | GET                                | member                                |
+| `/api/sessions`                                                                      | GET                                | admin                                 |
+| `/api/sessions/:id`                                                                  | DELETE                             | admin                                 |
+| `/api/storage/:slug/:name/tables`, `…/tables/:table`                                 | GET (rows)                         | admin                                 |
+| `/api/storage/:slug/:name/query`                                                     | POST (read or write)               | admin                                 |
+| `/api/system/cleanup`                                                                | GET / POST                         | member / admin                        |
+| `/api/system/update`                                                                 | GET / POST                         | member / admin                        |
+| `/api/system/update/check`                                                           | POST                               | admin                                 |
 
 ## Requests
 

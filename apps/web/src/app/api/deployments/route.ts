@@ -45,7 +45,8 @@ const body = z.object({
 // Starts a deploy and returns its id right away; the deploy runs on the
 // server and the UI follows it through GET /api/deployments/:id.
 export async function POST(req: Request) {
-  const u = await requireUser(req);
+  // Deploy and rollback change what runs in production: admins only.
+  const u = await requireUser(req, 'admin');
   if (u instanceof Response) return u;
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Invalid request' }, { status: 400 });

@@ -13,7 +13,7 @@
 import { RUNNING_STATES } from '@gust/contracts';
 import { auditEvents, db, deployments, projects, services } from '@gust/db';
 import { enqueueDeploy } from '@gust/db/queue';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm';
 
 import { engineFetch } from './engine';
 import { alerter, alerterReady } from './health/alerter';
@@ -146,6 +146,8 @@ export async function reconcile(log: (line: string) => void) {
           eq(deployments.serviceId, s.id),
           d.branch ? eq(deployments.branch, d.branch) : isNull(deployments.branch),
           gt(deployments.createdAt, d.createdAt),
+          // A row read back loses microseconds, so the live row can look newer than itself.
+          ne(deployments.id, d.id),
         ),
       )
       .orderBy(desc(deployments.createdAt));

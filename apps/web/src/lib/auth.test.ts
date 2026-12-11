@@ -55,6 +55,7 @@ describe('requireUser', () => {
     getSession.mockResolvedValue(null);
     const r = req();
     await requireUser(r);
-    expect(getSession).toHaveBeenCalledWith({ headers: r.headers });
+    // The cookie cache is off so a role change shows on the next request.
+    expect(getSession).toHaveBeenCalledWith({ headers: r.headers, query: { disableCookieCache: true } });
   });
 });
