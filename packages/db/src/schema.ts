@@ -158,7 +158,14 @@ export const deployments = pgTable(
     liveAt: timestamp('live_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
-  (t) => [index('deployments_service_created').on(t.serviceId, t.createdAt)],
+  (t) => [
+    index('deployments_service_created').on(t.serviceId, t.createdAt),
+    // One running deploy per service and branch (production when null), enforced by the
+    // database so two requests at the same moment cannot both start one.
+    uniqueIndex('deployments_one_running')
+      .on(t.serviceId, sql`coalesce(${t.branch}, '')`)
+      .where(sql`${t.state} in ('queued', 'pulling', 'starting', 'healthy')`),
+  ],
 );
 
 export const deploymentLogs = pgTable(
@@ -252,6 +259,19 @@ export const auditEvents = pgTable(
   },
   (t) => [index('audit_events_at').on(t.at)],
 );
+
+/**
+ * Alerts the worker has sent (apps/worker/src/health). One row per alert key: a
+ * firing alert is sent once, and its recovery once, even across worker restarts.
+ */
+export const alertStates = pgTable('alert_states', {
+  key: text('key').primaryKey(),
+  firing: boolean('firing').notNull(),
+  since: timestamp('since', { withTimezone: true }).notNull(),
+  notifiedAt: timestamp('notified_at', { withTimezone: true }),
+  message: text('message').notNull(),
+  detail: jsonb('detail'),
+});
 
 /* ── Sign-in (Better Auth) ──────────────────────────────────────────────
    Table and column names follow Better Auth's model, so its Drizzle

@@ -15,6 +15,15 @@ const running = [...RUNNING_STATES] as Running[];
 
 export class DeployError extends Error {}
 
+/** Postgres unique violation of deployments_one_running, also when Drizzle wraps it. */
+export function isOneRunningConflict(e: unknown): boolean {
+  for (let x = e as { code?: string; constraint?: string; cause?: unknown } | undefined, i = 0; x && i < 3; i++) {
+    if (x.code === '23505' && x.constraint === 'deployments_one_running') return true;
+    x = x.cause as typeof x;
+  }
+  return false;
+}
+
 export async function findService(project: string, service: string) {
   const [row] = await db
     .select({ service: services, project: projects })
@@ -74,18 +83,26 @@ export async function startDeploy(input: {
 
   const id = `dpl_${crypto.randomUUID().replace(/-/g, '').slice(0, 10)}`;
   const imageRef = `${registryHost()}/${svc.image}${pullRequest ? PR_IMAGE_SUFFIX : ''}:${tag}`;
-  await db.insert(deployments).values({
-    id,
-    serviceId: svc.id,
-    trigger: branch ? 'preview' : input.push ? 'push' : input.rollbackOf ? 'rollback' : 'manual',
-    branch,
-    tag,
-    imageRef,
-    message: input.push?.message || (input.rollbackOf ? `Roll back to ${tag}` : `Deploy ${tag}`),
-    author: input.author,
-    commitSha: input.push?.sha ?? null,
-    rollbackOf: input.rollbackOf ?? null,
-  });
+  // The check above is for a clear message; the unique index deployments_one_running
+  // is what stops two requests that both passed it at the same moment.
+  await db
+    .insert(deployments)
+    .values({
+      id,
+      serviceId: svc.id,
+      trigger: branch ? 'preview' : input.push ? 'push' : input.rollbackOf ? 'rollback' : 'manual',
+      branch,
+      tag,
+      imageRef,
+      message: input.push?.message || (input.rollbackOf ? `Roll back to ${tag}` : `Deploy ${tag}`),
+      author: input.author,
+      commitSha: input.push?.sha ?? null,
+      rollbackOf: input.rollbackOf ?? null,
+    })
+    .catch((e: unknown) => {
+      if (isOneRunningConflict(e)) throw new DeployError('A deploy of this service is already running');
+      throw e;
+    });
 
   // A deploy to production brings a stopped service back, so the worker restores it from now on.
   if (!branch) await db.update(services).set({ stopped: false }).where(eq(services.id, svc.id));
