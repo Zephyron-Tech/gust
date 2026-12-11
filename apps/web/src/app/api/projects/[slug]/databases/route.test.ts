@@ -6,8 +6,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 const startedAt = new Date();
 let role: 'admin' | 'member' = 'admin';
 // Tests that wait for the worker to provision, back up or drop a database need it
-// running and its PG_DUMP wrappers set. CI has no worker: set GUST_WORKER_TESTS=1 to run them.
+// running and its PG_DUMP wrappers set. Set GUST_WORKER_TESTS=1 to run them (CI starts a worker for them).
 const worker = process.env.GUST_WORKER_TESTS === '1';
+// Needs the database; vitest.env.ts sets GUST_TEST_DB when it answers.
+const hasDb = process.env.GUST_TEST_DB === '1';
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth', () => ({
@@ -50,19 +52,19 @@ const appEnvKeys = async () =>
 const plan = planFor('demo', 'api');
 const id = `pdb_${plan.database}`;
 
-beforeAll(() => {
-  expect(process.env.GUST_MASTER_KEY, 'load apps/web/.env.local first').toBeTruthy();
-});
+describe.skipIf(!hasDb)('database endpoints', () => {
+  beforeAll(() => {
+    expect(process.env.GUST_MASTER_KEY, 'GUST_MASTER_KEY is not set').toBeTruthy();
+  });
 
-afterAll(async () => {
-  for (const q of dropStatements(plan)) await pool.query(q);
-  await db.delete(envVars).where(and(inArray(envVars.key, ['DATABASE_URL_API']), gte(envVars.createdAt, startedAt)));
-  await db.delete(projectDatabases).where(eq(projectDatabases.id, id));
-  await db.delete(auditEvents).where(and(eq(auditEvents.target, 'project:demo'), gte(auditEvents.at, startedAt)));
-  await pool.end();
-});
+  afterAll(async () => {
+    for (const q of dropStatements(plan)) await pool.query(q);
+    await db.delete(envVars).where(and(inArray(envVars.key, ['DATABASE_URL_API']), gte(envVars.createdAt, startedAt)));
+    await db.delete(projectDatabases).where(eq(projectDatabases.id, id));
+    await db.delete(auditEvents).where(and(eq(auditEvents.target, 'project:demo'), gte(auditEvents.at, startedAt)));
+    await pool.end();
+  });
 
-describe('database endpoints', () => {
   it('needs an admin', async () => {
     role = 'member';
     expect((await post('demo', 'main')).status).toBe(403);

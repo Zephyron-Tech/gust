@@ -10,8 +10,11 @@ import { linesFor, type Range } from './server-metrics';
 // The host writes these files into the shared requests folder (see infra/prod/gust).
 const dir = () => process.env.GUST_REQUESTS_DIR ?? '/gust-requests';
 
+// The folder is only known at run time; the ignore comment keeps Turbopack from tracing the whole project for it.
+const hostFile = (name: string) => path.join(/*turbopackIgnore: true*/ dir(), name);
+
 async function readFileOrNull(name: string): Promise<string | null> {
-  return fs.readFile(path.join(dir(), name), 'utf8').catch(() => null);
+  return fs.readFile(/*turbopackIgnore: true*/ hostFile(name), 'utf8').catch(() => null);
 }
 
 // A metrics line is about 250 bytes; read a little more than the lines a range needs.
@@ -21,7 +24,7 @@ const BYTES_PER_LINE = 320;
 async function readTail(name: string, bytes: number): Promise<string | null> {
   let handle: FileHandle | undefined;
   try {
-    handle = await fs.open(path.join(dir(), name), 'r');
+    handle = await fs.open(/*turbopackIgnore: true*/ hostFile(name), 'r');
     const { size } = await handle.stat();
     const start = Math.max(0, size - bytes);
     const buf = Buffer.alloc(size - start);

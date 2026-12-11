@@ -27,7 +27,7 @@ const call = (body: unknown) =>
     { params: Promise.resolve({ slug }) },
   );
 
-describe('POST /api/projects/[slug]/databases/restore', () => {
+describe.skipIf(process.env.GUST_TEST_DB !== '1')('POST /api/projects/[slug]/databases/restore', () => {
   beforeAll(async () => {
     await db.insert(auditEvents).values({
       actor: 'gust-worker',

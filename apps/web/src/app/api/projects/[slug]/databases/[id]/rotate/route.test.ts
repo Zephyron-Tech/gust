@@ -16,7 +16,7 @@ const call = (slug: string, id: string) =>
     params: Promise.resolve({ slug, id }),
   });
 
-describe('POST /api/projects/[slug]/databases/[id]/rotate', () => {
+describe.skipIf(process.env.GUST_TEST_DB !== '1')('POST /api/projects/[slug]/databases/[id]/rotate', () => {
   it('is admin only', async () => {
     role = 'member';
     expect((await call('demo', 'pdb_demo_ops')).status).toBe(403);
