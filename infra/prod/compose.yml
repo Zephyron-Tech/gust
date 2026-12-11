@@ -31,7 +31,7 @@ x-db-url: &db-url postgres://gust:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in 
 
 services:
   traefik:
-    image: traefik:v3.6.25
+    image: traefik:v3.8.0
     restart: unless-stopped
     # Static configuration from the environment, not the command line: the
     # engine token must not show up in `ps` on the host.
