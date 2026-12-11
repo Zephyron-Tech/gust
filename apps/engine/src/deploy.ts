@@ -20,6 +20,39 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const serviceName = (s: Pick<DeploySpec, 'project' | 'service' | 'branch'>) => routeName(s.project, s.service, s.branch);
 
+/**
+ * Hardening for every app container. Docker's default set of capabilities is
+ * dropped and only the ones common images need are added back: nginx and
+ * images that start as root and step down to their own user (su-exec, gosu)
+ * need CHOWN, SETUID and SETGID; DAC_OVERRIDE and FOWNER let root fix up
+ * files it does not own; NET_BIND_SERVICE binds a port below 1024; KILL lets
+ * a master process signal its workers. NET_RAW, MKNOD, SETFCAP, SETPCAP,
+ * SYS_CHROOT, AUDIT_WRITE and FSETID stay off. no-new-privileges keeps setuid
+ * binaries inside the container from gaining more than the process has.
+ */
+export const APP_CAPS = ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'SETUID', 'SETGID', 'NET_BIND_SERVICE', 'KILL'];
+/** Processes and threads per container: stops a fork bomb, far above what a web app uses. */
+const PIDS_LIMIT = Number(process.env.GUST_APP_PIDS_LIMIT ?? 512);
+/** Used when a service has no limit of its own (or a nonsense one). */
+const DEFAULT_CPU = 1;
+const DEFAULT_MEMORY_MB = 512;
+
+/** The HostConfig hardening and limits for an app container. */
+export function appHostLimits(spec: Pick<DeploySpec, 'cpu' | 'memoryMb'>) {
+  const cpu = Number.isFinite(spec.cpu) && spec.cpu > 0 ? spec.cpu : DEFAULT_CPU;
+  const memoryMb = Number.isInteger(spec.memoryMb) && spec.memoryMb > 0 ? spec.memoryMb : DEFAULT_MEMORY_MB;
+  return {
+    NanoCpus: Math.round(cpu * 1e9),
+    Memory: memoryMb * 1024 * 1024,
+    // Same as Memory: no swap on top of the limit.
+    MemorySwap: memoryMb * 1024 * 1024,
+    PidsLimit: PIDS_LIMIT,
+    CapDrop: ['ALL'],
+    CapAdd: APP_CAPS,
+    SecurityOpt: ['no-new-privileges:true'],
+  };
+}
+
 /** Seconds between leaving the load balancer and SIGTERM, for in-flight requests. */
 const DRAIN_GRACE_MS = Number(process.env.GUST_DRAIN_GRACE_MS ?? 2000);
 
@@ -100,8 +133,7 @@ export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolea
     HostConfig: {
       NetworkMode: EDGE_NETWORK,
       RestartPolicy: { Name: 'unless-stopped' },
-      NanoCpus: Math.round(spec.cpu * 1e9),
-      Memory: spec.memoryMb * 1024 * 1024,
+      ...appHostLimits(spec),
       LogConfig: { Type: 'json-file', Config: { 'max-size': '10m', 'max-file': '3' } },
     },
   });
