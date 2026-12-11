@@ -1,8 +1,10 @@
+import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 
 import { LocalTime } from '@/components/LocalTime';
 import { UpdatePanel } from '@/components/UpdatePanel';
 import { PageHead, Panel } from '@/components/ui';
+import { auth, currentUser } from '@/lib/auth';
 import { wildcardAddresses } from '@/lib/dns-check';
 import { readLastBackup, readRegistryKeep, readServerFacts } from '@/lib/host-files';
 import {
@@ -20,6 +22,8 @@ import {
   wildcardDnsValue,
 } from '@/lib/integrations';
 import { serverIp } from '@/lib/public-url';
+import { listActiveSessions } from '@/lib/sessions-db';
+import { SessionsPanel } from './SessionsPanel';
 
 export const metadata = { title: 'Settings' };
 
@@ -34,6 +38,11 @@ export default async function SettingsPage() {
   const facts = await readServerFacts();
   const wildcard = env.GUST_DOMAIN ? await wildcardAddresses(env.GUST_DOMAIN) : null;
   const registryKeep = await readRegistryKeep();
+  const h = await headers();
+  const me = await currentUser(h);
+  // Sessions are listed for admins only; the API behind the panel checks the role again.
+  const sessions = me?.role === 'admin' ? await listActiveSessions() : null;
+  const currentId = sessions ? ((await auth.api.getSession({ headers: h }))?.session.id ?? null) : null;
 
   const gustRows: [string, string][] = [
     ['Server', serverFactsValue(facts)],
@@ -95,6 +104,7 @@ export default async function SettingsPage() {
             </dl>
           </Panel>
         ))}
+        {sessions && <SessionsPanel sessions={sessions} currentId={currentId} />}
       </div>
     </div>
   );
