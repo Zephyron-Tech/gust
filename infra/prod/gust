@@ -12,8 +12,10 @@
 #   gust project <args>         add and change projects (gust project help)
 #   gust break-glass            create or reset the break-glass admin from .env
 #   gust registry               registry accounts (rotate or revoke one project's)
-#   gust backup                 dump the database to $GUST_DIR/backups (keeps 14 days)
-#   gust restore <file>         restore a dump (asks first)
+#   gust backup [nightly|offsite-init|offsite-test|snapshots|install-timer]
+#                               backups and the off-site copy (lib/backup.sh)
+#   gust restore <file>         restore a quick dump of the Gust database (asks first)
+#   gust restore-server [snap]  fresh server: everything back from the off-site copy
 set -euo pipefail
 
 GUST_DIR="${GUST_DIR:-/opt/gust}"
@@ -99,6 +101,7 @@ sync_files() {
   docker cp "$cid:/gust/infra/prod/lib/." lib/ 2>/dev/null || true
   docker cp "$cid:/gust/infra/prod/authentik/." authentik/ 2>/dev/null || true
   docker cp "$cid:/gust/infra/prod/gust" gust.new
+  mkdir -p lib && docker cp "$cid:/gust/infra/prod/lib/backup.sh" lib/backup.sh
   docker rm "$cid" >/dev/null
   chmod +x gust.new && mv gust.new gust
 }
@@ -520,41 +523,13 @@ case "$cmd" in
     esac
     ;;
   backup)
-    mkdir -p backups
-    file="backups/gust-$(date +%Y-%m-%d-%H%M).sql.gz"
-    if ! dc exec -T postgres pg_dump -U gust --no-owner gust | gzip > "$file.tmp"; then
-      rm -f "$file.tmp"
-      notify "Gust backup failed on $(hostname). Run: sudo gust backup"
-      exit 1
-    fi
-    mv "$file.tmp" "$file"
-    find backups -name 'gust-*.sql.gz' -mtime +14 -delete
-    # The Settings page reads this to show when the last backup was taken.
-    mkdir -p "$REQ"
-    printf '{"at":"%s","file":"%s","bytes":%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$file")" "$(stat -c %s "$file")" \
-      > "$REQ/backup.json.tmp"
-    mv "$REQ/backup.json.tmp" "$REQ/backup.json"
-    # Heartbeat: a healthchecks.io URL in .env gets a ping after each good backup.
-    # No ping means the check goes late, which is the alert.
-    hb="$(envval HEARTBEAT_URL)"
-    if [ -n "$hb" ]; then curl -fsS -m 10 --retry 2 "$hb" >/dev/null || echo "Heartbeat ping failed" >&2; fi
-    echo "$GUST_DIR/$file"
+    . "$GUST_DIR/lib/backup.sh"; backup_main "$@"
     ;;
   restore)
-    file="${1:?usage: gust restore <file.sql.gz>}"
-    [ -f "$file" ] || { echo "No such file: $file" >&2; exit 1; }
-    read -r -p "Replace the Gust database with $file? Type yes: " answer
-    [ "$answer" = yes ] || { echo "Cancelled."; exit 1; }
-    gunzip -t "$file" || { echo "$file is not a readable backup" >&2; exit 1; }
-    # Web and worker come back up whatever happens below.
-    trap 'dc start web worker >/dev/null' EXIT
-    dc stop web worker
-    # A fresh database, then the dump: pg-boss uses partitioned tables that a
-    # dump's own DROP statements cannot remove.
-    dc exec -T postgres psql -q -U gust -d postgres -v ON_ERROR_STOP=1 \
-      -c 'DROP DATABASE IF EXISTS gust WITH (FORCE)' -c 'CREATE DATABASE gust OWNER gust'
-    gunzip -c "$file" | dc exec -T postgres psql -q -U gust -d gust -v ON_ERROR_STOP=1 >/dev/null
-    echo "Restored."
+    . "$GUST_DIR/lib/backup.sh"; restore_quick "$@"
+    ;;
+  restore-server)
+    . "$GUST_DIR/lib/backup.sh"; restore_server "$@"
     ;;
   sync-files)
     sync_files
@@ -571,7 +546,7 @@ case "$cmd" in
     requests_run
     ;;
   help | -h | --help)
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set /{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "Unknown command: $cmd (gust help)" >&2

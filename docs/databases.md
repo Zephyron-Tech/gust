@@ -1,7 +1,8 @@
 # Databases for projects
 
 Status: implemented: create, back up, nightly backups with retention, restore into a
-new database, password rotation, delete. Verified on the dev stack (see Next steps for
+new database or in place, password rotation, delete. Server-wide backups and the off-site
+copy: `disaster-recovery.md`. Verified on the dev stack (see Next steps for
 what is not verified).
 
 ## Decision
@@ -56,7 +57,8 @@ database only when compliance demands it. Two things we must handle ourselves:
    `REVOKE ALL … FROM PUBLIC`, `GRANT CONNECT`. Any failure drops what was made
    and sets the row to `failed` with the error.
 3. On success the worker sets `DATABASE_URL` on the project's first `app` service
-   (`DATABASE_URL_<NAME>` for the others), encrypted, scope `all`, then the row is
+   (`DATABASE_URL_<NAME>` for the others), encrypted, scope `production` (never `all`: previews
+   must not get production credentials; an older `all` value is removed), then the row is
    `ready` and audit `database.ready` is written. The app picks the value up on
    its next deploy.
 4. Delete (`DELETE /api/projects/[slug]/databases/[id]`) sets `deleting` and
@@ -66,24 +68,35 @@ database only when compliance demands it. Two things we must handle ourselves:
 5. Backup (`POST …/[id]/backup`) enqueues a `backup` job. The worker runs
    `pg_dump --format=custom --no-owner --no-acl` into `BACKUP_DIR` (default
    `apps/worker/backups`, `/backups` in the container) as `<database>-<stamp>.dump`
-   and writes `database.backup` with the file name. The list on the page reads
-   these audit rows.
+   and writes `database.backup` with the file name. The dump keeps owners and grants, so a
+   full-server restore can recreate the database with `pg_restore --create`. The list on the
+   page reads the files in the folder (web: `BACKUP_DIR`, the same folder mounted read-only),
+   newest first, only for databases this project has or its audit log names.
 
 6. Restore (`POST …/databases/restore`, body `{file, name}`). The route takes the
-   file name from the list, looks it up in this project's `database.backup` audit rows
-   and passes the full path to the job, so a client never names an arbitrary path. It
+   file name from the list, looks it up among this project's dumps on disk and passes
+   the full path to the job, so a client never names an arbitrary path. It
    creates a new database (same as create), then the worker runs `pg_restore --no-owner
    --no-acl --role <app role>`, so the objects belong to the app role. The current
    database is never touched. Audit `database.restore`. A failing restore marks the new
    database `failed` with the pg_restore message; the user deletes it.
+
+   In place (`POST …/databases/[id]/replace`, body `{file, confirm}`, "Replace current" in the
+   list). `confirm` must be the database's full name. The worker dumps the current data first
+   (no dump, no replace), then drops the database, makes it again owned by the same role and
+   runs pg_restore as that role (Redis: removes the keys under the prefix, then restores). The
+   app keeps its URL and password; open connections are closed. Audit `database.replace`, with
+   the safety dump's file. A failure leaves the row `ready` with the error and names that dump.
 7. Rotate (`POST …/[id]/rotate`). The worker sets a new random password with
    `ALTER ROLE … PASSWORD`, stores it encrypted and rewrites `DATABASE_URL` on the app.
    The old password stops working at once, so the running app fails new connections
    until it is redeployed. Audit `database.rotate`.
-8. Nightly (queue `database-backup-nightly`, cron `BACKUP_CRON`, default `0 3 * * *`,
-   time zone `BACKUP_TZ`, default `Europe/Prague`). Dumps every ready database, then
-   removes dumps older than `BACKUP_KEEP_DAYS` (default 14). Only files named
-   `<database>-<stamp>.dump` are ever removed.
+8. Nightly: part of the server's one nightly run (`gust-backup.timer`, 03:15 Europe/Prague,
+   `disaster-recovery.md`), which runs `src/backup-cli.ts` in the worker container. Dumps every
+   ready database, then removes dumps older than `BACKUP_KEEP_DAYS` (default 14). Only files
+   named `<database>-<stamp>.dump` or `.redis.ndjson` are ever removed. A failed dump makes the
+   nightly run fail (Discord alert, no heartbeat). The worker no longer schedules it (the old
+   pg-boss schedule is removed at start).
 
 ### Recovery
 
@@ -158,7 +171,7 @@ and for Postgres also Data and Query. Redis has Overview only.
 
 - `PG_DUMP`, `PG_RESTORE` override the client binaries (dev on a Mac without the
   client uses wrappers that run them in the Postgres container).
-- `BACKUP_DIR`, `BACKUP_CRON`, `BACKUP_TZ`, `BACKUP_KEEP_DAYS` as above.
+- `BACKUP_DIR`, `BACKUP_KEEP_DAYS` as above (worker and web).
 - The production image installs `postgresql17-client` (`Dockerfile`), which has
   `pg_dump` and `pg_restore`. Checked: the package exists in Alpine v3.22 and v3.23
   (pkgs.alpinelinux.org); the Postgres server and `pg_dump` in `postgres:17-alpine`
@@ -189,4 +202,4 @@ and for Postgres also Data and Query. Redis has Overview only.
 
 1. A real `docker build` of the image: Docker Hub and the Alpine package mirror were
    unreachable from the dev sandbox, so `apk add postgresql17-client` was not run in a build.
-2. Restore into the same database (overwrite) is deliberately not offered.
+2. Off-site copies and the full-server restore: `disaster-recovery.md`.

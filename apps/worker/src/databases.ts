@@ -26,6 +26,11 @@ export const envKeyFor = (name: string, kind: 'postgres' | 'redis' = 'postgres')
 
 const planOf = (row: { database: string; role: string }): DbPlan => ({ database: row.database, role: row.role });
 
+/**
+ * Sets (or removes, with null) the database URL on every app service of the project.
+ * Scope `production` only: previews must never get production credentials (docs/github.md).
+ * An older `all` value of the same key is removed, so it cannot leak into a preview either.
+ */
 async function setAppEnv(projectId: string, key: string, value: string | null) {
   const apps = await db
     .select({ id: services.id })
@@ -33,15 +38,16 @@ async function setAppEnv(projectId: string, key: string, value: string | null) {
     .where(and(eq(services.projectId, projectId), eq(services.type, 'app')));
   for (const s of apps) {
     if (value === null) {
-      await db.delete(envVars).where(and(eq(envVars.serviceId, s.id), eq(envVars.key, key)));
+      await db.delete(envVars).where(and(eq(envVars.serviceId, s.id), eq(envVars.key, key), inArray(envVars.scope, ['all', 'production'])));
     } else {
+      await db.delete(envVars).where(and(eq(envVars.serviceId, s.id), eq(envVars.key, key), eq(envVars.scope, 'all')));
       await db
         .insert(envVars)
         .values({
           id: `env_${randomUUID().replace(/-/g, '').slice(0, 10)}`,
           serviceId: s.id,
           key,
-          scope: 'all',
+          scope: 'production',
           isSecret: true,
           value: encryptSecret(value),
         })
@@ -177,7 +183,7 @@ function runTool(bin: string, args: string[], password: string): Promise<{ code:
 }
 
 /** A dump of one database in custom format, into BACKUP_DIR, and a record in the audit log. */
-export async function backupDatabase(id: string, log: Log) {
+export async function backupDatabase(id: string, log: Log): Promise<string | undefined> {
   const [row] = await db.select().from(projectDatabases).where(eq(projectDatabases.id, id));
   if (row?.state !== 'ready') return;
   const dir = backupDir();
@@ -193,28 +199,16 @@ export async function backupDatabase(id: string, log: Log) {
       file,
     });
     log(`redis database ${row.database} backed up (${keys} keys) to ${file}`);
-    return;
+    return file;
   }
   const file = `${dir}/${dumpName(row.database, stamp, 'postgres')}`;
   const t = clusterTarget();
 
   const { code, err } = await runTool(
     process.env.PG_DUMP ?? 'pg_dump',
-    [
-      '--format=custom',
-      '--no-owner',
-      '--no-acl',
-      '--host',
-      t.host,
-      '--port',
-      t.port,
-      '--username',
-      t.username,
-      '--dbname',
-      row.database,
-      '--file',
-      file,
-    ],
+    // Owners and grants stay in the dump: a full-server restore recreates the database with
+    // `pg_restore --create` (infra/prod/lib/backup.sh). Restores into a new database ignore them.
+    ['--format=custom', '--host', t.host, '--port', t.port, '--username', t.username, '--dbname', row.database, '--file', file],
     t.password,
   );
   if (code !== 0) {
@@ -227,13 +221,25 @@ export async function backupDatabase(id: string, log: Log) {
     file,
   });
   log(`database ${row.database} backed up to ${file}`);
+  return file;
 }
 
-/** Every ready database gets a dump, then dumps past BACKUP_KEEP_DAYS (default 14) are removed. Runs nightly. */
-export async function backupAll(log: Log) {
-  const ready = await db.select({ id: projectDatabases.id }).from(projectDatabases).where(eq(projectDatabases.state, 'ready'));
+/**
+ * Every ready database gets a dump, then dumps past BACKUP_KEEP_DAYS (default 14) are removed.
+ * Part of the nightly run (`gust backup nightly` calls src/backup-cli.ts). Returns the databases
+ * whose dump failed; the others are still dumped.
+ */
+export async function backupAll(log: Log): Promise<string[]> {
+  const ready = await db
+    .select({ id: projectDatabases.id, database: projectDatabases.database })
+    .from(projectDatabases)
+    .where(eq(projectDatabases.state, 'ready'));
+  const failed: string[] = [];
   for (const row of ready) {
-    await backupDatabase(row.id, log).catch((e) => log(`nightly backup of ${row.id} failed: ${(e as Error).message}`));
+    await backupDatabase(row.id, log).catch((e) => {
+      failed.push(row.database);
+      log(`nightly backup of ${row.database} failed: ${(e as Error).message}`);
+    });
   }
   const dir = backupDir();
   const names = await readdir(dir).catch(() => [] as string[]);
@@ -242,6 +248,7 @@ export async function backupAll(log: Log) {
     await unlink(`${dir}/${name}`);
     log(`removed dump ${name} (older than ${keepDays} days)`);
   }
+  return failed;
 }
 
 /**
@@ -314,6 +321,75 @@ export async function restoreDatabase(id: string, file: string, log: Log) {
     from: file,
   });
   log(`database ${made.database} restored from ${file}`);
+}
+
+/**
+ * Replaces the data of an existing database with a dump, in place: the app keeps its
+ * DATABASE_URL (REDIS_URL) and password. A dump of the current data is taken first, so
+ * the replace itself can be undone from the list. The admin confirmed by typing the
+ * database's name (checked by the web route). Postgres: the database is dropped and made
+ * again owned by the same role, then pg_restore runs as that role. Redis: the keys under
+ * the prefix are removed, then the dump's keys are restored.
+ */
+export async function replaceDatabase(id: string, file: string, log: Log) {
+  const [row] = await db.select().from(projectDatabases).where(eq(projectDatabases.id, id));
+  if (row?.state !== 'ready') return;
+  const fail = async (message: string) => {
+    await db.update(projectDatabases).set({ error: message }).where(eq(projectDatabases.id, id));
+    log(`replace of ${row.database} failed: ${message}`);
+  };
+  if (!isInside(backupDir(), file)) return fail('The dump is not in the backup folder.');
+  if (file.endsWith(redisDumpSuffix) !== (row.kind === 'redis')) return fail('The backup and the database are of different kinds.');
+
+  // A safety copy first. Without it the replace does not start.
+  let before: string | undefined;
+  try {
+    before = await backupDatabase(id, log);
+  } catch (e) {
+    return fail(`No copy of the current data could be taken, so nothing was replaced: ${(e as Error).message}`);
+  }
+  const plan = planOf(row);
+  const slug = await projectSlugOf(row.projectId);
+
+  if (row.kind === 'redis') {
+    try {
+      await deleteRedisKeys(plan);
+      const keys = await restoreRedisKeys(file, plan);
+      await db.update(projectDatabases).set({ error: null }).where(eq(projectDatabases.id, id));
+      await audit('gust-worker', 'database.replace', `project:${slug}`, {
+        name: row.name,
+        database: row.database,
+        kind: 'redis',
+        from: file,
+        before,
+      });
+      log(`redis database ${row.database} replaced from ${file} (${keys} keys); previous data in ${before}`);
+    } catch (e) {
+      await fail(`Restore failed: ${(e as Error).message}. The previous data is in ${before?.split('/').pop()}.`);
+    }
+    return;
+  }
+
+  try {
+    // Same statements as a new database, without the role (it stays, with its password).
+    const [, ...recreate] = createStatements(plan, '');
+    await pool.query(dropStatements(plan)[0] as string);
+    for (const sql of recreate) await pool.query(sql);
+  } catch (e) {
+    return fail(`Could not recreate the database: ${(e as Error).message}. The previous data is in ${before?.split('/').pop()}.`);
+  }
+  const t = clusterTarget();
+  const { code, err } = await runTool(
+    process.env.PG_RESTORE ?? 'pg_restore',
+    restoreArgs({ ...t, database: row.database, role: row.role, file }),
+    t.password,
+  );
+  if (code !== 0) {
+    return fail(`Restore finished with errors: ${err}. The previous data is in ${before?.split('/').pop()}.`);
+  }
+  await db.update(projectDatabases).set({ error: null }).where(eq(projectDatabases.id, id));
+  await audit('gust-worker', 'database.replace', `project:${slug}`, { name: row.name, database: row.database, from: file, before });
+  log(`database ${row.database} replaced from ${file}; previous data in ${before}`);
 }
 
 /** New password for the database's role. The app gets the new URL on its next deploy; the old password stops working at once. */

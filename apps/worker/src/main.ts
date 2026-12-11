@@ -4,12 +4,12 @@ import { type DatabaseJob, type DeployJob, type PreviewRemoveJob, QUEUES, type R
 import { PgBoss } from 'pg-boss';
 
 import {
-  backupAll,
   backupDatabase,
   dropDatabase,
   provisionDatabase,
   reconcileRedisUsers,
   recoverDatabases,
+  replaceDatabase,
   restoreDatabase,
   rotateDatabase,
 } from './databases';
@@ -62,11 +62,13 @@ await boss.work<DatabaseJob>(QUEUES.database, { batchSize: 1, localConcurrency: 
       case 'drop':
         return dropDatabase(databaseId, log);
       case 'backup':
-        return backupDatabase(databaseId, log);
+        return backupDatabase(databaseId, log).then(() => undefined);
       case 'rotate':
         return rotateDatabase(databaseId, log);
       case 'restore':
         return restoreDatabase(databaseId, file ?? '', log);
+      case 'replace':
+        return replaceDatabase(databaseId, file ?? '', log);
       default:
         return provisionDatabase(databaseId, log);
     }
@@ -86,14 +88,9 @@ await boss.work<PreviewRemoveJob>(QUEUES.previewRemove, { batchSize: 1, pollingI
   await runPreviewRemove(job.data, log); // a throw retries the job (retryLimit 2)
 });
 
-// Nightly dumps of every ready database, then retention. Cron and time zone are set in env.
-await boss.createQueue(QUEUES.nightly, { retryLimit: 0, expireInSeconds: 60 * 60 });
-await boss.schedule(QUEUES.nightly, process.env.BACKUP_CRON ?? '0 3 * * *', null, { tz: process.env.BACKUP_TZ ?? 'Europe/Prague' });
-await boss.work(QUEUES.nightly, { batchSize: 1, pollingIntervalSeconds: 5 }, async () => {
-  log('nightly database backup started');
-  await backupAll(log).catch((e) => log(`nightly database backup crashed: ${(e as Error).message}`));
-  log('nightly database backup finished');
-});
+// The nightly backup is scheduled on the host only (gust-backup.timer runs `gust backup nightly`,
+// which runs src/backup-cli.ts here). An older install scheduled it in pg-boss too: removed.
+await boss.unschedule(QUEUES.nightly).catch(() => {});
 
 // Redis ACL users come back after a Redis restart without this waiting for a worker restart.
 setInterval(() => reconcileRedisUsers(log).catch((e) => log(`redis reconcile failed: ${(e as Error).message}`)), 60_000);

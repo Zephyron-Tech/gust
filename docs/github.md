@@ -152,7 +152,10 @@ deploy is the pull request title.
 - **Closing during a deploy.** A deploy that finishes after its pull request closed is removed
   again, so a closed pull request never keeps a preview.
 - **Shared environment.** Pull request previews use the same _Preview_ environment variables as
-  branch previews, a database included. A migration in a pull request therefore also reaches the
+  branch previews. They never get the production database: Gust sets `DATABASE_URL` and
+  `REDIS_URL` with scope _Production_ only. A preview that needs a database gets one by hand:
+  create a second database (e.g. `preview`) and put its URL into the service's _Preview_
+  `DATABASE_URL`. All previews share it, so a migration in a pull request also reaches the
   preview of `dev` and the other pull requests.
 
 ## Branch previews

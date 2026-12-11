@@ -1,9 +1,12 @@
 import 'server-only';
 
+import { readdir, stat } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
 import { auditEvents, db, projectDatabases, projects } from '@gust/db';
 import { normalizeName, planFor, randomPassword } from '@gust/db/postgres-admin';
 import { encryptSecret } from '@gust/db/secrets';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 
 export type DatabaseKind = 'postgres' | 'redis';
 
@@ -17,7 +20,73 @@ export type DatabaseRow = {
   createdAt: Date;
 };
 
-export type BackupRow = { at: Date; name: string; database: string; file: string };
+export type BackupRow = { at: Date; name: string; database: string; file: string; bytes: number };
+
+/**
+ * The backups folder, as the worker writes it: BACKUP_DIR (`/backups` in the containers, the
+ * host's /opt/gust/backups), or apps/worker/backups in development.
+ */
+export const backupDir = () => process.env.BACKUP_DIR ?? resolve(process.cwd(), '../worker/backups');
+
+/** `<database>-<ISO stamp with - for : and .>.dump` or `.redis.ndjson`: the names the worker writes (backup-files.ts). */
+const DUMP = /^([a-z][a-z0-9_]*)-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z(\.dump|\.redis\.ndjson)$/;
+
+/** Database and time of a dump from its file name; null for anything else in the folder. */
+export function parseDumpName(file: string): { database: string; at: Date } | null {
+  const m = file.match(DUMP);
+  if (!m) return null;
+  const [, database, date, h, min, s, ms] = m;
+  const at = new Date(`${date}T${h}:${min}:${s}.${ms}Z`);
+  return database && Number.isFinite(at.getTime()) ? { database, at } : null;
+}
+
+/**
+ * Dumps on disk of the given databases, newest first. The files are the truth: a dump that
+ * retention removed is gone from the list, one copied back by hand appears. A folder that
+ * cannot be read gives an empty list.
+ */
+export async function backupFiles(databases: Map<string, string>): Promise<BackupRow[]> {
+  const dir = backupDir();
+  const names = await readdir(dir).catch(() => [] as string[]);
+  const rows: BackupRow[] = [];
+  for (const file of names) {
+    const parsed = parseDumpName(file);
+    if (!parsed || !databases.has(parsed.database)) continue;
+    const size = await stat(`${dir}/${file}`).catch(() => null);
+    if (!size?.isFile()) continue;
+    rows.push({ at: parsed.at, database: parsed.database, name: databases.get(parsed.database) ?? '', file, bytes: size.size });
+  }
+  return rows.sort((a, b) => b.at.getTime() - a.at.getTime());
+}
+
+/**
+ * Database names (`<slug>_<name>`) that belong to a project, with their short name: the ones it
+ * has now and the ones its audit log names (deleted databases keep their backups). Names are
+ * not unique across projects by themselves, so a dump is only offered to the project that made it.
+ */
+export async function projectDatabaseNames(slug: string): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const rows = await db
+    .select({ detail: auditEvents.detail })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.target, `project:${slug}`),
+        inArray(auditEvents.action, ['database.create', 'database.ready', 'database.restore', 'database.backup']),
+      ),
+    );
+  for (const r of rows) {
+    const d = (r.detail ?? {}) as { name?: string; database?: string };
+    if (d.database) names.set(d.database, d.name ?? '');
+  }
+  const current = await db
+    .select({ name: projectDatabases.name, database: projectDatabases.database })
+    .from(projectDatabases)
+    .innerJoin(projects, eq(projects.id, projectDatabases.projectId))
+    .where(eq(projects.slug, slug));
+  for (const r of current) names.set(r.database, r.name);
+  return names;
+}
 
 /** A project's databases and its recent backups. Never includes a password. */
 export async function listProjectDatabases(slug: string): Promise<{ databases: DatabaseRow[]; backups: BackupRow[] }> {
@@ -36,17 +105,7 @@ export async function listProjectDatabases(slug: string): Promise<{ databases: D
     .where(eq(projects.slug, slug))
     .orderBy(projectDatabases.createdAt);
 
-  const rows = await db
-    .select({ at: auditEvents.at, detail: auditEvents.detail })
-    .from(auditEvents)
-    .where(and(eq(auditEvents.target, `project:${slug}`), eq(auditEvents.action, 'database.backup')))
-    .orderBy(desc(auditEvents.at))
-    .limit(20);
-
-  const backups = rows.map((r) => {
-    const d = (r.detail ?? {}) as { name?: string; database?: string; file?: string };
-    return { at: r.at, name: d.name ?? '', database: d.database ?? '', file: (d.file ?? '').split('/').pop() ?? '' };
-  });
+  const backups = (await backupFiles(await projectDatabaseNames(slug))).slice(0, 50);
   return { databases, backups };
 }
 
@@ -120,17 +179,12 @@ export async function listAllDatabases(): Promise<StorageRow[]> {
     .innerJoin(projects, eq(projects.id, projectDatabases.projectId))
     .orderBy(projects.slug, projectDatabases.createdAt);
 
-  // Last backup per database: the audit row names the database in its detail.
-  const dbName = sql<string>`${auditEvents.detail}->>'database'`;
-  const backups = await db
-    .select({ target: auditEvents.target, database: dbName, last: sql<string | null>`max(${auditEvents.at})` })
-    .from(auditEvents)
-    .where(eq(auditEvents.action, 'database.backup'))
-    .groupBy(auditEvents.target, dbName);
-  // Raw SQL aggregates come back as text, not as Date.
-  const last = new Map(backups.map((b) => [`${b.target}|${b.database}`, b.last ? new Date(b.last) : null]));
-
-  return rows.map((r) => ({ ...r, lastBackup: last.get(`project:${r.slug}|${r.database}`) ?? null }));
+  // Last backup per database, from the dumps on disk.
+  const last = new Map<string, Date>();
+  for (const b of await backupFiles(new Map(rows.map((r) => [r.database, r.name])))) {
+    if (!last.has(b.database)) last.set(b.database, b.at);
+  }
+  return rows.map((r) => ({ ...r, lastBackup: last.get(r.database) ?? null }));
 }
 
 export type DatabaseTarget = {
