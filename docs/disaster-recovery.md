@@ -86,59 +86,25 @@ sudo chown gust-tunnel: ~gust-tunnel/.ssh/authorized_keys && sudo chmod 600 ~gus
 If sshd is hardened with `AllowTcpForwarding no`, add
 `Match User gust-tunnel` / `AllowTcpForwarding remote` / `PermitListen 127.0.0.1:2222`.
 
-### On the Mac Mini (by hand; nothing here changes Orbit)
+### On the Mac Mini (nothing here changes Orbit)
 
-1. **User** `gust-backup`, standard, for the backups only:
-   `sudo sysadminctl -addUser gust-backup -fullName "Gust backup" -password -` (asks for a password; store it, it is never used for SSH).
-2. **Remote Login** on (System Settings → General → Sharing → Remote Login), access for
-   `gust-backup` (and whoever already has it).
-3. **SFTP only** for that user: `/etc/ssh/sshd_config.d/gust-backup.conf`
+Two scripts in `infra/macmini/` do it (both are already copied to the admin's home on the Mac Mini):
 
-   ```
-   Match User gust-backup
-     ForceCommand internal-sftp
-     AllowTcpForwarding no
-     X11Forwarding no
-     PermitTTY no
-   ```
+1. `sudo bash setup-offsite.sh` (once, as an admin; asks for a password for the new user, store it,
+   SSH never uses it): creates the standard user `gust-backup` with no shell, lets it use Remote
+   Login, limits it to SFTP in `/etc/ssh/sshd_config.d/200-gust-backup.conf`, makes
+   `~gust-backup/gust-restic` and turns sleep off (`pmset -a sleep 0`).
+2. After `gust backup offsite-init` on the server printed its key:
+   `sudo bash setup-offsite.sh 'ssh-ed25519 AAAA… gust-backup@<server>'` adds it as a `restrict` key.
+3. `bash install-tunnel.sh` (as the admin, no sudo) makes `~/.ssh/gust_tunnel` and prints the
+   public key: it goes into `gust-tunnel`'s `authorized_keys` on the server (above).
+   Then `bash install-tunnel.sh <server-ip>` accepts the server's host key and installs the
+   LaunchAgent `tech.zephyron.gust-tunnel` that keeps the tunnel up (log:
+   `~/Library/Logs/gust-tunnel.log`). A LaunchAgent runs while that user is logged in, like
+   Orbit's pull job.
 
-   then `sudo launchctl kickstart -k system/com.openssh.sshd`.
-4. **Key** from `offsite-init` into `/Users/gust-backup/.ssh/authorized_keys` as
-   `restrict ssh-ed25519 AAAA… gust-backup@<server>` (folder 700, file 600, owned by gust-backup).
-5. **Space**: the repository lives in `/Users/gust-backup/gust-restic`. Keep 50 GB free to start;
-   check growth with `sudo gust backup snapshots` and `restic stats` monthly. If the internal
-   disk is tight, point the folder at an external disk (symlink owned by gust-backup).
-6. **Tunnel key** for the user who runs the tunnel (an admin account, like Orbit's pull job):
-   `ssh-keygen -t ed25519 -f ~/.ssh/gust_tunnel -C gust-tunnel@macmini`; its `.pub` goes into
-   `gust-tunnel`'s authorized_keys on the server (above). Connect once by hand to accept the
-   server's host key: `ssh -i ~/.ssh/gust_tunnel -N gust-tunnel@<server>` (Ctrl-C).
-7. **Tunnel that stays up**: `~/Library/LaunchAgents/tech.zephyron.gust-tunnel.plist`
-
-   ```xml
-   <?xml version="1.0" encoding="UTF-8"?>
-   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-   <plist version="1.0"><dict>
-     <key>Label</key><string>tech.zephyron.gust-tunnel</string>
-     <key>ProgramArguments</key><array>
-       <string>/usr/bin/ssh</string><string>-N</string>
-       <string>-i</string><string>/Users/ADMIN/.ssh/gust_tunnel</string>
-       <string>-o</string><string>ExitOnForwardFailure=yes</string>
-       <string>-o</string><string>ServerAliveInterval=30</string>
-       <string>-o</string><string>ServerAliveCountMax=3</string>
-       <string>-R</string><string>127.0.0.1:2222:127.0.0.1:22</string>
-       <string>gust-tunnel@SERVER</string>
-     </array>
-     <key>KeepAlive</key><true/>
-     <key>RunAtLoad</key><true/>
-     <key>ThrottleInterval</key><integer>30</integer>
-     <key>StandardErrorPath</key><string>/tmp/gust-tunnel.log</string>
-   </dict></plist>
-   ```
-
-   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/tech.zephyron.gust-tunnel.plist`.
-   A LaunchAgent runs while that user is logged in; for a Mac Mini that reboots unattended put it
-   in `/Library/LaunchDaemons` with `UserName` set instead.
-8. **No sleep at night**: `sudo pmset -a sleep 0` (or the Energy settings), as Orbit's pull needs too.
+Space: the repository lives in `/Users/gust-backup/gust-restic`. On 2026-12-11 the Mac Mini had
+53 GB free; check growth with `sudo gust backup snapshots` and `restic stats` monthly.
 
 Then on the server: `sudo gust backup offsite-init` (creates the repository) and
 `sudo gust backup offsite-test` (must print OK). Run `sudo gust backup nightly` once and check
