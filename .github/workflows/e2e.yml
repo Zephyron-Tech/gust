@@ -20,9 +20,9 @@ jobs:
       ENGINE_TOKEN: dev-engine-token-change-me
       BREAK_GLASS_EMAIL: e2e@gust.invalid
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -46,7 +46,7 @@ jobs:
           cat "$RUNNER_TEMP/web.log"; exit 1
       - run: pnpm --filter @gust/e2e exec playwright install --with-deps chromium
       - run: pnpm --filter @gust/e2e e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
