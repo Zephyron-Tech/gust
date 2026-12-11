@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowCounterClockwise, Database, Plus } from '@phosphor-icons/react/ssr';
+import { ArrowCounterClockwise, ArrowsClockwise, Database, Plus } from '@phosphor-icons/react/ssr';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -33,6 +33,7 @@ export function DatabasesPanel({ slug, initial }: { slug: string; initial: { dat
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<{ file: string; name: string } | null>(null);
+  const [replacing, setReplacing] = useState<{ file: string; id: string; database: string; typed: string } | null>(null);
 
   const { databases, backups } = initial;
   const moving = databases.some((d) => d.state === 'provisioning' || d.state === 'deleting');
@@ -96,6 +97,33 @@ export function DatabasesPanel({ slug, initial }: { slug: string; initial: { dat
     );
     router.refresh();
   }
+
+  async function replace(r: { file: string; id: string; database: string; typed: string }) {
+    setError(null);
+    setBusy('replace');
+    const res = await fetch(`/api/projects/${slug}/databases/${r.id}/replace`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file: r.file, confirm: r.typed }),
+    }).catch(() => null);
+    setBusy(null);
+    const body = (await res?.json().catch(() => null)) as { error?: string } | null;
+    if (!res?.ok) {
+      setError(body?.error ?? 'Could not reach Gust. Nothing was replaced. Try again.');
+      return;
+    }
+    setReplacing(null);
+    notify(
+      `Replacing the data of ${r.database}`,
+      'The worker dumps the current data first, then loads the backup. The app keeps its connection string.',
+    );
+    router.refresh();
+    window.setTimeout(() => router.refresh(), 4000);
+  }
+
+  // The ready database a backup can replace in place: the one it was taken of.
+  const liveOf = (database: string) => databases.find((d) => d.database === database && d.state === 'ready');
+  const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('en')} KB`;
 
   return (
     <div className="space-y-6">
@@ -197,58 +225,112 @@ export function DatabasesPanel({ slug, initial }: { slug: string; initial: { dat
         {backups.length === 0 ? (
           <p className="mt-3 text-[14px] text-fg-3">
             No backups yet. A backup is a dump in the backups folder on the server: Postgres as a custom-format dump, Redis as its keys.
+            Every ready database is dumped each night; the folder also goes off-site with the nightly server backup.
           </p>
         ) : (
           <ul className="mt-4 divide-y divide-line">
-            {backups.map((b, i) => (
-              <li key={`${b.file}-${i}`} className="py-3 text-[14px]">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="font-mono text-[13px] text-fg-2">{b.file || b.database}</span>
-                  <span className="flex items-center gap-3 text-fg-3">
-                    <Ago iso={new Date(b.at).toISOString()} />
-                    {admin && b.file && (
-                      <button
-                        type="button"
-                        className={btn.ghost}
-                        disabled={busy !== null}
-                        onClick={() => setRestoring({ file: b.file, name: `${b.name || 'main'}-restored` })}
-                      >
-                        <ArrowCounterClockwise /> Restore
+            {backups.map((b, i) => {
+              const live = liveOf(b.database);
+              return (
+                <li key={`${b.file}-${i}`} className="py-3 text-[14px]">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-mono text-[13px] text-fg-2">{b.file || b.database}</span>
+                    <span className="flex items-center gap-3 text-fg-3">
+                      <span className="tabular-nums">{kb(b.bytes)}</span>
+                      <Ago iso={new Date(b.at).toISOString()} />
+                      {admin && b.file && (
+                        <button
+                          type="button"
+                          className={btn.ghost}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            setReplacing(null);
+                            setRestoring({ file: b.file, name: `${b.name || 'main'}-restored` });
+                          }}
+                        >
+                          <ArrowCounterClockwise /> Restore
+                        </button>
+                      )}
+                      {admin && b.file && live && (
+                        <button
+                          type="button"
+                          className={btn.ghost}
+                          disabled={busy !== null}
+                          onClick={() => {
+                            setRestoring(null);
+                            setReplacing({ file: b.file, id: live.id, database: live.database, typed: '' });
+                          }}
+                        >
+                          <ArrowsClockwise /> Replace current
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  {admin && replacing?.file === b.file && (
+                    <form
+                      className="mt-3 flex flex-wrap items-end gap-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void replace(replacing);
+                      }}
+                    >
+                      <label className="min-w-[200px] flex-1 space-y-1.5">
+                        <span className="text-[13.5px] text-fg-2">
+                          Type <span className="font-mono">{replacing.database}</span> to confirm
+                        </span>
+                        <input
+                          className={field}
+                          value={replacing.typed}
+                          onChange={(e) => setReplacing({ ...replacing, typed: e.target.value })}
+                          maxLength={80}
+                          autoComplete="off"
+                          required
+                        />
+                      </label>
+                      <button type="submit" className={btn.danger} disabled={busy !== null || replacing.typed !== replacing.database}>
+                        {busy === 'replace' ? 'Sending…' : 'Replace data'}
                       </button>
-                    )}
-                  </span>
-                </div>
-                {admin && restoring?.file === b.file && (
-                  <form
-                    className="mt-3 flex flex-wrap items-end gap-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void restore(restoring.file, restoring.name);
-                    }}
-                  >
-                    <label className="min-w-[200px] flex-1 space-y-1.5">
-                      <span className="text-[13.5px] text-fg-2">New database name</span>
-                      <input
-                        className={field}
-                        value={restoring.name}
-                        onChange={(e) => setRestoring({ ...restoring, name: e.target.value })}
-                        maxLength={40}
-                        required
-                      />
-                    </label>
-                    <button type="submit" className={btn.primary} disabled={busy !== null || restoring.name.trim() === ''}>
-                      {busy === 'restore' ? 'Sending…' : 'Restore to new database'}
-                    </button>
-                    <button type="button" className={btn.ghost} onClick={() => setRestoring(null)}>
-                      Cancel
-                    </button>
-                    <p className="w-full text-[13px] text-fg-3">
-                      Creates <span className="font-mono">{restoredDb(restoring.name || '…')}</span>. The current database is not touched.
-                    </p>
-                  </form>
-                )}
-              </li>
-            ))}
+                      <button type="button" className={btn.ghost} onClick={() => setReplacing(null)}>
+                        Cancel
+                      </button>
+                      <p className="w-full text-[13px] text-fg-3">
+                        The current data of <span className="font-mono">{replacing.database}</span> is replaced by this backup. A dump of it
+                        is taken first and appears in this list. Open connections are closed; the app reconnects with the same login.
+                      </p>
+                    </form>
+                  )}
+                  {admin && restoring?.file === b.file && (
+                    <form
+                      className="mt-3 flex flex-wrap items-end gap-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void restore(restoring.file, restoring.name);
+                      }}
+                    >
+                      <label className="min-w-[200px] flex-1 space-y-1.5">
+                        <span className="text-[13.5px] text-fg-2">New database name</span>
+                        <input
+                          className={field}
+                          value={restoring.name}
+                          onChange={(e) => setRestoring({ ...restoring, name: e.target.value })}
+                          maxLength={40}
+                          required
+                        />
+                      </label>
+                      <button type="submit" className={btn.primary} disabled={busy !== null || restoring.name.trim() === ''}>
+                        {busy === 'restore' ? 'Sending…' : 'Restore to new database'}
+                      </button>
+                      <button type="button" className={btn.ghost} onClick={() => setRestoring(null)}>
+                        Cancel
+                      </button>
+                      <p className="w-full text-[13px] text-fg-3">
+                        Creates <span className="font-mono">{restoredDb(restoring.name || '…')}</span>. The current database is not touched.
+                      </p>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </Panel>

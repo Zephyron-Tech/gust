@@ -10,8 +10,8 @@ export const QUEUES = {
   previewRemove: 'preview-remove',
 } as const;
 export type DeployJob = { deploymentId: string };
-export type DatabaseAction = 'provision' | 'drop' | 'backup' | 'rotate' | 'restore';
-/** `file` is set for `restore` only: the dump's absolute path, taken from the audit log. */
+export type DatabaseAction = 'provision' | 'drop' | 'backup' | 'rotate' | 'restore' | 'replace';
+/** `file` is set for `restore` and `replace` only: the dump's absolute path in BACKUP_DIR, checked by the web route. */
 /** `create` or `rotate` a project's registry account and write its GitHub secrets; `revoke` only syncs. The password never goes in the job. */
 export type RegistryJob = { slug: string; action: 'create' | 'rotate' | 'revoke'; actor: string };
 export type DatabaseJob = { databaseId: string; action: DatabaseAction; file?: string };

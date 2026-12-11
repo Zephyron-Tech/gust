@@ -1,20 +1,19 @@
 import 'server-only';
 
-import { basename } from 'node:path';
-import { auditEvents, db, projects } from '@gust/db';
+import { db, projects } from '@gust/db';
 import { enqueueDatabase } from '@gust/db/queue';
 import { redisDumpSuffix } from '@gust/db/redis-admin';
-import { and, desc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 
 import { requireUser } from '@/lib/auth';
-import { DuplicateDatabase, insertDatabaseRow } from '@/lib/databases-db';
+import { backupDir, backupFiles, DuplicateDatabase, insertDatabaseRow, projectDatabaseNames } from '@/lib/databases-db';
 import { markFailed } from '../helpers';
 
 type Ctx = { params: Promise<{ slug: string }> };
 
 const body = z.object({
-  /** File name of a backup, as the list shows it. The full path comes from the audit log, never from the client. */
+  /** File name of a backup, as the list shows it. Only a name from this project's list is accepted; the client never names a path. */
   file: z.string().min(1).max(200),
   name: z.string().min(1).max(40),
 });
@@ -29,17 +28,11 @@ export async function POST(req: Request, { params }: Ctx) {
   const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.slug, slug));
   if (!project) return Response.json({ error: 'Not found' }, { status: 404 });
 
-  // Only dumps the worker recorded for this project can be restored.
-  const backups = await db
-    .select({ detail: auditEvents.detail })
-    .from(auditEvents)
-    .where(and(eq(auditEvents.target, `project:${slug}`), eq(auditEvents.action, 'database.backup')))
-    .orderBy(desc(auditEvents.at))
-    .limit(200);
-  const match = backups
-    .map((b) => (b.detail as { file?: string } | null)?.file)
-    .find((f): f is string => typeof f === 'string' && basename(f) === parsed.data.file);
-  if (!match) return Response.json({ error: 'Backup not found' }, { status: 404 });
+  // Only a dump on disk of one of this project's databases can be restored.
+  const backups = await backupFiles(await projectDatabaseNames(slug));
+  const found = backups.find((b) => b.file === parsed.data.file);
+  if (!found) return Response.json({ error: 'Backup not found' }, { status: 404 });
+  const match = `${backupDir()}/${found.file}`;
 
   let row: { id: string; name: string; database: string };
   try {
