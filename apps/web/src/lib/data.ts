@@ -22,6 +22,7 @@ function health(states: string[]): Health {
 async function readProjects(slug?: string): Promise<UiProject[]> {
   // The icon's bytes stay in the database until the icon is asked for; the list only needs to know there is one.
   // Health and the last deploy come from the database too, so no deploy row leaves Postgres here.
+  // Drizzle writes columns unqualified in a one-table select, so the subqueries name "projects"."id" in full.
   const { iconData: _bytes, ...columns } = getTableColumns(projects);
   const ps = await db
     .select({
@@ -30,11 +31,11 @@ async function readProjects(slug?: string): Promise<UiProject[]> {
       recent: sql<string[] | null>`(
         select array_agg(r.state) from (
           select d.state::text as state from deployments d join services s on s.id = d.service_id
-          where s.project_id = ${projects.id} order by d.created_at desc limit 3
+          where s.project_id = "projects"."id" order by d.created_at desc limit 3
         ) r)`,
       lastDeploy: sql<string | null>`(
         select max(d.created_at)::text from deployments d join services s on s.id = d.service_id
-        where s.project_id = ${projects.id})`,
+        where s.project_id = "projects"."id")`,
     })
     .from(projects)
     .where(slug ? eq(projects.slug, slug) : undefined)
