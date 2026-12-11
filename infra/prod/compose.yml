@@ -2,8 +2,10 @@
 # install.sh); manage it with the `gust` command, not by hand.
 #
 # Networks:
-#   gust_edge      Traefik, the web UI, the registry and every app Gust deploys
-#   gust_internal  Postgres, Redis, engine, worker, web, registry
+#   gust_edge      Traefik, the registry and every app Gust deploys
+#   gust_web       Traefik and the web UI only; apps never reach web directly, so they
+#                  cannot skip Traefik's X-Forwarded-For (rate limits) or its TLS
+#   gust_internal  Postgres, Redis, engine, worker, web, registry (and the way out to the internet)
 #   gust_control   Traefik and the engine only (routing config, Traefik API); no internet
 #   gust_docker    The socket proxy and the engine only; no internet
 #   gust_data      Postgres, Redis and the apps of projects that have a database (docs/databases.md)
@@ -74,7 +76,7 @@ services:
     ports:
       - 80:80
       - 443:443
-    networks: [gust_edge, gust_control, gust_auth]
+    networks: [gust_edge, gust_web, gust_control, gust_auth]
     mem_limit: ${GUST_TRAEFIK_MEMORY:-512m}
     healthcheck:
       test: [CMD, traefik, healthcheck, --ping]
@@ -306,7 +308,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
       engine: { condition: service_healthy }
-    networks: [gust_edge, gust_internal]
+    networks: [gust_web, gust_internal]
     mem_limit: ${GUST_WEB_MEMORY:-1g}
     healthcheck:
       test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:3100/api/auth/ok"]
@@ -363,6 +365,9 @@ services:
 networks:
   gust_edge:
     name: gust_edge
+  gust_web:
+    name: gust_web
+    internal: true
   gust_internal:
     name: gust_internal
   gust_control:
