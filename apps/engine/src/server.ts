@@ -8,6 +8,7 @@ import { streamSSE } from 'hono/streaming';
 import { prune, usage } from './cleanup';
 import { deploy } from './deploy';
 import { docker } from './docker';
+import { monitoredContainers, traefikUp } from './monitor';
 import { listObserved, restartObserved, STACK_NAME } from './observed';
 import { reloadRegistry } from './registry';
 import { traefikConfig } from './routing';
@@ -111,6 +112,12 @@ app.get('/v1/containers', async (c) => {
       deployment: x.Labels[LABEL.deployment],
     })),
   );
+});
+
+// For the worker's monitoring: managed containers with restart counts, and whether Traefik answers.
+app.get('/v1/monitor', async (c) => {
+  const [containers, traefik] = await Promise.all([monitoredContainers(), traefikUp()]);
+  return c.json({ traefik, containers });
 });
 
 /**

@@ -15,6 +15,7 @@ import {
 } from './databases';
 import { runDeploy } from './deploy';
 import { checkDomains } from './domains';
+import { startMonitoring } from './health';
 import { syncPullRequests } from './pr-sync';
 import { runPreviewRemove } from './preview-remove';
 import { failCrashed, failInterrupted, reconcile } from './reconcile';
@@ -116,6 +117,9 @@ setInterval(prSyncTick, Number(process.env.PR_SYNC_EVERY_S ?? 120) * 1000);
 const domainTick = () => checkDomains(log).catch((e) => log(`domain check failed: ${(e as Error).message}`));
 setTimeout(domainTick, 5000);
 setInterval(domainTick, Number(process.env.DOMAIN_CHECK_EVERY_S ?? 30) * 1000);
+
+// Health checks, Discord alerts, heartbeat and certificates (health/index.ts).
+startMonitoring(log);
 
 log('gust worker started');
 
