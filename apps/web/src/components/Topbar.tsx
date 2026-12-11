@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useProjectLinks } from '@/lib/projects-client';
 import { Beacon } from './Beacon';
 import { ProjectIcon } from './ProjectIcon';
 import { Kbd } from './ui';
@@ -123,7 +123,7 @@ export function Topbar() {
 
 function CommandPalette({ open, onOpenChange, onTheme }: { open: boolean; onOpenChange: (v: boolean) => void; onTheme: () => void }) {
   const router = useRouter();
-  const { projects } = useDemo();
+  const projects = useProjectLinks();
   const run = (fn: () => void) => {
     onOpenChange(false);
     fn();

@@ -7,28 +7,31 @@ import { use, useEffect, useRef, useState } from 'react';
 import { Ago } from '@/components/Ago';
 import { EnvBadge } from '@/components/EnvBadge';
 import { btn, Code, cx, Pill } from '@/components/ui';
-import { useDemo, useDeploymentDetail } from '@/lib/demo';
 import { triggerLabel } from '@/lib/deploy-labels';
+import { failedStep } from '@/lib/deploy-steps';
+import { useDeploy, useDeploymentDetail, useServiceDeployments } from '@/lib/deployments';
 
 const PHASES = ['Queued', 'Pull image', 'Start', 'Health check', 'Live'];
 
 function phase(d: Deployment) {
-  if (d.state === 'failed') return 3;
+  if (d.state === 'failed') return failedStep(d.logs);
   if (d.state === 'live' || d.state === 'superseded') return 5;
-  return ['queued', 'pulling', 'starting', 'healthy'].indexOf(d.state);
+  return Math.max(0, ['queued', 'pulling', 'starting', 'healthy'].indexOf(d.state));
 }
 
 export default function DeploymentPage({ params }: { params: Promise<{ slug: string; service: string; id: string }> }) {
   const { slug, service, id } = use(params);
-  const { deployments, deploy, busy, isEngine } = useDemo();
-  const real = isEngine(slug);
-  const detail = useDeploymentDetail(id, real);
-  const listed = deployments.find((x) => x.id === id);
-  // Real deploys: the polled row with its log. Once it has ended, the list entry
-  // keeps the state fresh (live becomes superseded); while the list still says
-  // "running" it is the older of the two, so the row's own state wins.
+  const deploy = useDeploy();
+  const { items, busy } = useServiceDeployments(slug, service);
+  // The live deployments of this service: what a failure note may promise.
+  const { items: live } = useServiceDeployments(slug, service, 'live');
+  const detail = useDeploymentDetail(id);
+  const listed = items?.find((x) => x.id === id);
+  // The polled row with its log. Once it has ended, the list entry keeps the
+  // state fresh (live becomes superseded); while the list still says "running"
+  // it is the older of the two, so the row's own state wins.
   const listedState = listed && !RUNNING_STATES.includes(listed.state) ? listed.state : undefined;
-  const d = real ? (detail ? { ...detail, state: listedState ?? detail.state } : listed) : listed;
+  const d = detail ? { ...detail, state: listedState ?? detail.state } : null;
   const logRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const [following, setFollowing] = useState(true);
@@ -44,14 +47,14 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
   if (!d) {
     return (
       <div className="fade-in space-y-6 [animation-delay:200ms]">
-        {real ? (
+        {detail === null ? (
+          <p className="text-fg-2">There is no deployment {id}.</p>
+        ) : (
           <div role="status" aria-busy="true" aria-label="Loading this deployment" className="space-y-6">
             <span className="skeleton block h-8 w-2/5" />
             <span className="skeleton block h-[74px] rounded-2xl" />
             <span className="skeleton block h-[460px] rounded-2xl" />
           </div>
-        ) : (
-          <p className="text-fg-2">This deployment is not in the sample data.</p>
         )}
         <Link className="text-[14px] text-accent" href={`/projects/${slug}/${service}/deployments`}>
           Back to deployments
@@ -63,14 +66,8 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
   const pi = phase(d);
   // What the failure note may promise: an older deploy of the same environment that still serves.
   const env = environmentOf(d);
-  const previousLive = deployments.some(
-    (x) =>
-      x.project === slug &&
-      x.service === service &&
-      x.id !== d.id &&
-      x.state === 'live' &&
-      environmentOf(x).kind === env.kind &&
-      (env.kind === 'production' || x.branch === d.branch),
+  const previousLive = (live ?? []).some(
+    (x) => x.id !== d.id && environmentOf(x).kind === env.kind && (env.kind === 'production' || x.branch === d.branch),
   );
   const running = RUNNING_STATES.includes(d.state);
 
@@ -96,7 +93,7 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
           )}
           {/* Rollbacks stay on production; a preview is replaced by the next push to its branch. */}
           {d.state === 'superseded' && environmentOf(d).kind === 'production' && (
-            <button type="button" className={btn.secondary} disabled={busy(slug, service)} onClick={() => deploy(slug, service, d)}>
+            <button type="button" className={btn.secondary} disabled={busy()} onClick={() => deploy(slug, service, { rollbackOf: d })}>
               <ArrowCounterClockwise /> Roll back to this
             </button>
           )}

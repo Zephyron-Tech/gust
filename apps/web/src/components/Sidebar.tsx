@@ -5,7 +5,7 @@ import { CaretLineLeft, CaretLineRight, Cube, Database, Eye, Gear, Pulse, Square
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useDemo } from '@/lib/demo';
+import { useProjectLinks } from '@/lib/projects-client';
 import { readRecent, rememberProject } from '@/lib/recent-projects';
 import { useFlip } from '@/lib/useFlip';
 import { useIndicator } from '@/lib/useIndicator';
@@ -30,8 +30,8 @@ const RECENT = 3;
 
 export function Sidebar() {
   const path = usePathname();
-  const { projects } = useDemo();
-  // Projects on the engine first (the API's order), and the one that is open always in view.
+  const projects = useProjectLinks();
+  // The one that is open always in view.
   const open = projects?.find((p) => path.startsWith(`/projects/${p.slug}/`) || path === `/projects/${p.slug}`);
   // The three projects this browser opened last, the open one first. Until something has been opened, the first three.
   const [recent, setRecent] = useState<string[]>([]);

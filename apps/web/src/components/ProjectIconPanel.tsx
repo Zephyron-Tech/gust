@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 import { ProjectIcon } from './ProjectIcon';
 import { btn, Panel } from './ui';
 
@@ -17,7 +17,7 @@ const ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.ico,.svg,image/png,image/jpeg,image/
  */
 export function ProjectIconPanel({ slug, icon, domain }: { slug: string; icon: string | null; domain: string }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
   const input = useRef<HTMLInputElement>(null);

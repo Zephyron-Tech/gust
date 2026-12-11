@@ -10,7 +10,7 @@ import { Select } from '@/components/Select';
 import { btn, cx, Panel } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 import type { BackupRow, DatabaseKind, DatabaseRow } from '@/lib/databases-db';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 
 const field =
   'h-10 w-full rounded-[10px] border border-line bg-bg px-3 font-mono text-[14.5px] outline-none transition-colors focus:border-accent';
@@ -25,7 +25,7 @@ const WORD: Record<DatabaseRow['state'], { label: string; ink: string }> = {
 /** Databases of one project on the shared Postgres cluster or Redis: create, back up (Postgres), delete. */
 export function DatabasesPanel({ slug, initial }: { slug: string; initial: { databases: DatabaseRow[]; backups: BackupRow[] } }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
   const [name, setName] = useState('');

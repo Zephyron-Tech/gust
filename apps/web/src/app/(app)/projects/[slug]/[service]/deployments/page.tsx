@@ -8,16 +8,16 @@ import { Ago } from '@/components/Ago';
 import { EnvBadge } from '@/components/EnvBadge';
 import { Segmented } from '@/components/Segmented';
 
-import { Code, Panel, Pill } from '@/components/ui';
-import { useDemo } from '@/lib/demo';
+import { btn, Code, Panel, Pill } from '@/components/ui';
 import { triggerLabel } from '@/lib/deploy-labels';
+import { useServiceDeployments } from '@/lib/deployments';
 
 type Filter = 'all' | 'production' | 'previews';
 
 export default function DeploymentsPage({ params }: { params: Promise<{ slug: string; service: string }> }) {
   const { slug, service } = use(params);
-  const { deployments, failNext, setFailNext, isEngine } = useDemo();
-  const all = deployments.filter((d) => d.project === slug && d.service === service);
+  const { items, error, hasMore, loadingMore, loadMore } = useServiceDeployments(slug, service);
+  const all = items ?? [];
   const hasPreviews = all.some((d) => environmentOf(d).kind === 'preview');
   const [filter, setFilter] = useState<Filter>('all');
   const list = all.filter((d) => {
@@ -60,7 +60,19 @@ export default function DeploymentsPage({ params }: { params: Promise<{ slug: st
             </Link>
           );
         })}
-        {list.length === 0 && (
+        {items === null && !error && (
+          <div role="status" aria-busy="true" aria-label="Loading deployments">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className={`flex items-center gap-4 px-5 py-4 ${i ? 'border-t border-line' : ''}`}>
+                <span className="skeleton block h-6 w-[80px] rounded-full" />
+                <span className="skeleton block h-5 flex-1" />
+                <span className="skeleton block h-5 w-[96px]" />
+              </div>
+            ))}
+          </div>
+        )}
+        {error && <p className="px-5 py-10 text-center text-fg-3">Could not load the deployments. Trying again…</p>}
+        {items !== null && list.length === 0 && (
           <p className="px-5 py-10 text-center text-fg-3">
             No deployments yet.{' '}
             <Link href={`/projects/${slug}/${service}/setup`} className="text-accent">
@@ -69,16 +81,12 @@ export default function DeploymentsPage({ params }: { params: Promise<{ slug: st
           </p>
         )}
       </Panel>
-      {!isEngine(slug) && (
-        <label className="flex w-max items-center gap-2.5 text-[14px] text-fg-3">
-          <input
-            type="checkbox"
-            checked={failNext}
-            onChange={(e) => setFailNext(e.target.checked)}
-            className="size-4 accent-[var(--g-err)]"
-          />
-          Demo: let the next deploy fail its health check
-        </label>
+      {hasMore && (
+        <div className="flex justify-center">
+          <button type="button" className={btn.secondary} disabled={loadingMore} onClick={loadMore}>
+            {loadingMore ? 'Loading…' : 'Show older deployments'}
+          </button>
+        </div>
       )}
     </div>
   );

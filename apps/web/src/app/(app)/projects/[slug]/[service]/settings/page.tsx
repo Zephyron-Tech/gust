@@ -54,23 +54,19 @@ export default async function ServiceSettingsPage({ params }: { params: Promise<
     <div className="space-y-6">
       <ProjectIconPanel slug={slug} icon={project.icon} domain={project.domain} />
 
-      {project.engine && (
-        <BranchesPanel
-          slug={slug}
-          productionBranch={project.productionBranch ?? 'main'}
-          previewBranches={previewBranches}
-          previewUrls={previewUrls}
-          productionDomains={s.domains ?? []}
-          previewsStopped={project.previewsStopped ?? false}
-          githubRepo={project.repo ?? null}
-          pullRequests={pullRequestPreviews}
-        />
-      )}
-      {project.engine && (
-        <div className="max-w-3xl">
-          <RegistryAccount slug={slug} status={registryStatusView ?? null} canManage={user?.role === 'admin'} />
-        </div>
-      )}
+      <BranchesPanel
+        slug={slug}
+        productionBranch={project.productionBranch ?? 'main'}
+        previewBranches={previewBranches}
+        previewUrls={previewUrls}
+        productionDomains={s.domains ?? []}
+        previewsStopped={project.previewsStopped ?? false}
+        githubRepo={project.repo ?? null}
+        pullRequests={pullRequestPreviews}
+      />
+      <div className="max-w-3xl">
+        <RegistryAccount slug={slug} status={registryStatusView ?? null} canManage={user?.role === 'admin'} />
+      </div>
       <Panel className="view-in max-w-3xl p-7">
         <dl className="grid grid-cols-[180px_1fr] gap-x-8 gap-y-4 text-[14.5px]">
           {rows.map(([k, v]) => (

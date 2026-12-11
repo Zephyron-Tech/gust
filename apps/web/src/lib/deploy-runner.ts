@@ -37,7 +37,7 @@ export async function startDeploy(input: {
   push?: { sha: string; message?: string; repository: string; runId: string };
 }) {
   const row = await findService(input.project, input.service);
-  if (!row?.project.engine) throw new DeployError('This service is not deployed through the engine');
+  if (!row) throw new DeployError('Service not found');
   const svc = row.service;
   const branch = input.branch ?? null;
   // A pull request preview (pr-<n>) is not listed in previewBranches. Only a GitHub deploy

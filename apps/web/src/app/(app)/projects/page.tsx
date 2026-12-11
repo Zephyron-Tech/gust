@@ -1,10 +1,11 @@
 import type { Icon } from '@phosphor-icons/react';
 import { DownloadSimple, GitBranch, Plus, RocketLaunch } from '@phosphor-icons/react/ssr';
 import Link from 'next/link';
+import { after } from 'next/server';
 import { ProjectsCollection } from '@/components/ProjectsCollection';
 import { ProjectsToolbar, type StateFilter } from '@/components/ProjectsToolbar';
 import { btn, PageHead, Panel } from '@/components/ui';
-import { getProjects } from '@/lib/data';
+import { getProjects, refreshMissingIcons } from '@/lib/data';
 import { NOT_SET } from '@/lib/integrations';
 import { projectStats } from '@/lib/projects-stats';
 
@@ -23,6 +24,8 @@ const STATE_RANK = { live: 0, stopped: 1, failed: 2 } as const;
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ sort?: string; view?: string; state?: string }> }) {
   const [all, stats, { sort, view: viewParam, state: stateParam }] = await Promise.all([getProjects(), projectStats(), searchParams]);
+  // Icons of projects that have none are looked for once the page is sent.
+  after(() => refreshMissingIcons().catch(() => undefined));
   const mode = sort === 'name' ? 'name' : sort === 'status' ? 'status' : 'activity';
   const view = viewParam === 'list' ? 'list' : 'grid';
   const state: StateFilter = stateParam === 'live' || stateParam === 'stopped' || stateParam === 'failed' ? stateParam : 'all';
@@ -110,7 +113,6 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           slug: p.slug,
           href: `/projects/${p.slug}/${p.services.find((s) => s.type === 'app')?.name ?? p.services[0]?.name}/deployments`,
           icon: p.icon,
-          engine: p.engine ?? false,
           domain: p.domain,
           repo: p.repo,
           health: p.health,

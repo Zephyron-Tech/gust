@@ -8,8 +8,9 @@ import { EnvBadge } from '@/components/EnvBadge';
 import { Select } from '@/components/Select';
 import { btn, cx, Table, Td } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useDeploy, useServiceDeployments } from '@/lib/deployments';
 import { parseDotenv } from '@/lib/dotenv';
+import { useToast } from '@/lib/toast';
 
 type Row = { id: string; key: string; scope: EnvScope; isSecret: boolean; value: string | null };
 type Stale = { branch: string | null; liveTag: string; changedAt: string };
@@ -34,7 +35,9 @@ function ScopeSelect({ value, onChange, label }: { value: EnvScope; onChange: (s
 export default function EnvironmentPage({ params }: { params: Promise<{ slug: string; service: string }> }) {
   const { slug, service } = use(params);
   const base = `/api/projects/${slug}/${service}/env`;
-  const { notify, deploy, busy } = useDemo();
+  const { notify } = useToast();
+  const deploy = useDeploy();
+  const { busy } = useServiceDeployments(slug, service);
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
 
@@ -177,8 +180,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ slug: st
                 <button
                   type="button"
                   className={btn.primary}
-                  disabled={busy(slug, service, s.branch)}
-                  onClick={() => deploy(slug, service, undefined, s.liveTag, s.branch)}
+                  disabled={busy(s.branch)}
+                  onClick={() => deploy(slug, service, { tag: s.liveTag, branch: s.branch })}
                 >
                   <ArrowsClockwise /> {s.branch ? `Redeploy preview · ${s.branch}` : 'Redeploy production'}
                 </button>

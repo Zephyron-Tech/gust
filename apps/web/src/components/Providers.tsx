@@ -4,12 +4,15 @@ import { Toast } from '@base-ui/react/toast';
 import { CheckCircle, WarningCircle, X } from '@phosphor-icons/react/ssr';
 import type { ReactNode } from 'react';
 
-import { DemoProvider } from '@/lib/demo';
+import { DeploymentsProvider } from '@/lib/deployments';
+import { ProjectsProvider } from '@/lib/projects-client';
 
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <Toast.Provider timeout={4500} limit={3}>
-      <DemoProvider>{children}</DemoProvider>
+      <ProjectsProvider>
+        <DeploymentsProvider>{children}</DeploymentsProvider>
+      </ProjectsProvider>
       <Toast.Portal>
         <Toast.Viewport className="fixed right-6 bottom-6 z-50 w-[380px]">
           <Toasts />

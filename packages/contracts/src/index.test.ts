@@ -2,18 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import {
   branchLabel,
-  deployment,
   deployRequest,
   deploySpec,
   deployTarget,
   environmentOf,
+  envVar,
   HOSTNAME,
   pickEnv,
   previewHost,
   project,
   RUNNING_STATES,
 } from './index';
-import { deployments, projects } from './sample';
+import { env, projects } from './sample';
 
 describe('deployRequest', () => {
   it('accepts project/service and a tag', () => {
@@ -29,22 +29,10 @@ describe('deployRequest', () => {
   });
 });
 
-describe('sample data', () => {
+describe('seed data', () => {
   it('matches the schemas', () => {
     for (const p of projects) project.parse(p);
-    for (const d of deployments) deployment.parse(d);
-  });
-
-  it('has at most one live deployment per service', () => {
-    const live = deployments.filter((d) => d.state === 'live').map((d) => `${d.project}/${d.service}`);
-    expect(new Set(live).size).toBe(live.length);
-  });
-
-  it('only references services that exist', () => {
-    for (const d of deployments) {
-      const p = projects.find((x) => x.slug === d.project);
-      expect(p?.services.some((s) => s.name === d.service)).toBe(true);
-    }
+    for (const e of env) envVar.parse(e);
   });
 });
 

@@ -110,7 +110,7 @@ export async function registryStatus(slug: string) {
   return row ?? null;
 }
 
-/** Every engine project with its account, or null when the project has none yet. */
+/** Every project with its account, or null when the project has none yet. */
 export async function listAccounts() {
   return db
     .select({
@@ -125,6 +125,5 @@ export async function listAccounts() {
     })
     .from(projects)
     .leftJoin(registryAccounts, eq(registryAccounts.projectId, projects.id))
-    .where(eq(projects.engine, true))
     .orderBy(projects.slug);
 }

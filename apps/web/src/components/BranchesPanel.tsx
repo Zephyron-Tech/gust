@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 import { EnvBadge } from './EnvBadge';
 import { PreviewsPower } from './PowerControls';
 import { btn, Code, Panel } from './ui';
@@ -43,7 +43,7 @@ export function BranchesPanel({
   previewUrls: Record<string, string>;
 }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
 

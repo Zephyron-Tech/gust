@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { btn } from '@/components/ui';
 import type { DatabaseKind, DatabaseRow } from '@/lib/databases-db';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 
 type Target = Pick<DatabaseRow, 'id' | 'database' | 'state'> & { kind?: DatabaseKind };
 
@@ -18,7 +18,7 @@ type Target = Pick<DatabaseRow, 'id' | 'database' | 'state'> & { kind?: Database
  */
 export function DatabaseActions({ slug, db, onDeleted }: { slug: string; db: Target; onDeleted?: () => void }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [rotating, setRotating] = useState(false);

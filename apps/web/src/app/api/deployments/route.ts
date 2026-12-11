@@ -1,14 +1,30 @@
+import { deployState } from '@gust/contracts';
 import { z } from 'zod';
 
 import { requireUser } from '@/lib/auth';
 import { DeployError, startDeploy } from '@/lib/deploy-runner';
-import { listDeployments } from '@/lib/deployments-db';
+import { listDeployments, parseCursor } from '@/lib/deployments-db';
 
+const slug = z.string().regex(/^[a-z0-9-]+$/);
+const query = z.object({
+  project: slug,
+  service: slug.optional(),
+  cursor: z.string().max(200).optional(),
+  state: deployState.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+// One page of a project's deployments (or one service's), newest first:
+// GET /api/deployments?project=&service=&cursor=. The answer's nextCursor
+// asks for the next page; it is null on the last one.
 export async function GET(req: Request) {
   const u = await requireUser(req);
   if (u instanceof Response) return u;
-  const q = new URL(req.url).searchParams;
-  return Response.json(await listDeployments(q.get('project') ?? undefined, q.get('service') ?? undefined));
+  const q = query.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!q.success) return Response.json({ error: 'Name a project: /api/deployments?project=<slug>' }, { status: 400 });
+  const cursor = parseCursor(q.data.cursor);
+  if (q.data.cursor && !cursor) return Response.json({ error: 'Invalid cursor' }, { status: 400 });
+  return Response.json(await listDeployments({ ...q.data, cursor }));
 }
 
 const body = z.object({

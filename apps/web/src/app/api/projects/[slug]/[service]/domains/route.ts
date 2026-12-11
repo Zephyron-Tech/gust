@@ -24,8 +24,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const { slug, service } = await params;
   const row = await getServiceRow(slug, service);
   if (!row) return Response.json({ error: 'Not found' }, { status: 404 });
-  if (!row.p.engine || row.s.type !== 'app')
-    return Response.json({ error: 'Only app services on the engine take domains' }, { status: 409 });
+  if (row.s.type !== 'app') return Response.json({ error: 'Only app services take domains' }, { status: 409 });
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: 'Enter a hostname' }, { status: 400 });
   try {

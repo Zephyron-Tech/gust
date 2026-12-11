@@ -91,7 +91,6 @@ async function list() {
     .select({ project: projects, service: services })
     .from(projects)
     .leftJoin(services, eq(services.projectId, projects.id))
-    .where(eq(projects.engine, true))
     .orderBy(asc(projects.slug), asc(services.name));
   if (!rows.length) return console.log('No projects yet. Add one with: gust project add <slug> …');
   for (const { project: p, service: s } of rows) {
@@ -146,7 +145,6 @@ async function add(slug: string) {
     slug,
     repo,
     domain: need(domain, '--domain'),
-    engine: true,
     githubRepo: repo,
     productionBranch: values.branch ?? 'main',
     previewBranches: values.preview === undefined ? [] : previewList(values.preview),

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type ReactNode, useState, useTransition } from 'react';
 
-import { useDemo } from '@/lib/demo';
+import { useServiceDeployments } from '@/lib/deployments';
 import { btn, Code, cx, Panel, Pill } from './ui';
 
 function Step({ n, done, title, children }: { n: number; done: boolean; title: ReactNode; children?: ReactNode }) {
@@ -42,12 +42,10 @@ export function SetupChecklist(props: {
   createUrl: string;
 }) {
   const router = useRouter();
-  const { deployments } = useDemo();
+  const { items } = useServiceDeployments(props.slug, props.service);
   const [copied, setCopied] = useState(false);
   const [checking, startCheck] = useTransition();
-  const mine = deployments.filter((d) => d.project === props.slug && d.service === props.service);
-  const first = mine.at(-1);
-  const latest = mine[0];
+  const latest = items?.[0];
 
   async function copy() {
     await navigator.clipboard.writeText(props.yaml).catch(() => null);
@@ -126,7 +124,7 @@ export function SetupChecklist(props: {
             )}
           </Step>
 
-          <Step n={3} done={!!first} title="Registry secrets">
+          <Step n={3} done={!!latest} title="Registry secrets">
             <p className="text-[14px] text-fg-2">
               The workflow pushes the image with <Code className="text-fg">GUST_REGISTRY_USERNAME</Code> and{' '}
               <Code className="text-fg">GUST_REGISTRY_PASSWORD</Code>. Gust writes both into this repository's Actions secrets when the

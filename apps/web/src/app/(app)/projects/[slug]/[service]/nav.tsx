@@ -1,6 +1,7 @@
 'use client';
 
 import { Dialog } from '@base-ui/react/dialog';
+import { environmentOf } from '@gust/contracts';
 import { Check, Rocket } from '@phosphor-icons/react/ssr';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -8,7 +9,8 @@ import { useEffect, useState } from 'react';
 
 import { ServicePower } from '@/components/PowerControls';
 import { btn, cx } from '@/components/ui';
-import { useDemo } from '@/lib/demo';
+import { useDeploy, useServiceDeployments } from '@/lib/deployments';
+import { useEngineUp } from '@/lib/projects-client';
 import { useIndicator } from '@/lib/useIndicator';
 
 const TABS = ['deployments', 'domains', 'databases', 'environment', 'logs', 'settings'] as const;
@@ -43,52 +45,29 @@ export function ServiceTabs({ base, stateful }: { base: string; stateful: boolea
   );
 }
 
+// A stateful service has no deploy and no power button: the engine has no restart for it yet.
 export function ProjectActions({
   project,
   service,
   stateful,
-  engine,
   image,
   stopped,
 }: {
   project: string;
   service: string;
   stateful: boolean;
-  engine?: boolean;
   image: string;
   stopped: boolean;
 }) {
-  const { deploy, busy, notify } = useDemo();
-  if (engine && !stateful) {
-    return (
-      <div className="flex shrink-0 items-center gap-2">
-        <Link href={`/projects/${project}/${service}/logs`} className={btn.secondary}>
-          View logs
-        </Link>
-        {!stateful && <ServicePower project={project} service={service} stopped={stopped} />}
-        <DeployDialog project={project} service={service} image={image} />
-      </div>
-    );
-  }
   return (
     <div className="flex shrink-0 items-center gap-2">
       <Link href={`/projects/${project}/${service}/logs`} className={btn.secondary}>
         View logs
       </Link>
-      {stateful ? (
-        <button
-          type="button"
-          className={btn.secondary}
-          onClick={() => notify(`${project}/${service} restarted`, 'Backup taken first, volume kept.')}
-        >
-          Restart
-        </button>
-      ) : (
+      {!stateful && (
         <>
           <ServicePower project={project} service={service} stopped={stopped} />
-          <button type="button" className={btn.primary} disabled={busy(project, service)} onClick={() => deploy(project, service)}>
-            <Rocket /> Redeploy
-          </button>
+          <DeployDialog project={project} service={service} image={image} />
         </>
       )}
     </div>
@@ -97,11 +76,12 @@ export function ProjectActions({
 
 // Picks an image tag from the registry and deploys it through the engine.
 function DeployDialog({ project, service, image }: { project: string; service: string; image: string }) {
-  const { deploy, busy, deployments } = useDemo();
+  const deploy = useDeploy();
+  const { items, busy } = useServiceDeployments(project, service);
   const [open, setOpen] = useState(false);
   const [tags, setTags] = useState<string[] | null>(null);
   const [tag, setTag] = useState<string | null>(null);
-  const live = deployments.find((d) => d.project === project && d.service === service && d.state === 'live')?.sha;
+  const live = items?.find((d) => d.state === 'live' && environmentOf(d).kind === 'production')?.sha;
 
   useEffect(() => {
     if (!open) return;
@@ -118,7 +98,7 @@ function DeployDialog({ project, service, image }: { project: string; service: s
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className={btn.primary} disabled={busy(project, service)}>
+      <Dialog.Trigger className={btn.primary} disabled={busy()}>
         <Rocket /> Deploy
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -171,7 +151,7 @@ function DeployDialog({ project, service, image }: { project: string; service: s
               onClick={() => {
                 if (!tag) return;
                 setOpen(false);
-                deploy(project, service, undefined, tag);
+                deploy(project, service, { tag });
               }}
             >
               <Rocket /> Deploy {tag ?? ''}
@@ -183,9 +163,9 @@ function DeployDialog({ project, service, image }: { project: string; service: s
   );
 }
 
-/** Shown on real projects when the engine does not answer. */
+/** Shown when the engine does not answer. */
 export function EngineNotice() {
-  const { engineUp } = useDemo();
+  const engineUp = useEngineUp();
   if (engineUp !== false) return null;
   return (
     <p className="fade-in rounded-2xl border border-warn/35 bg-warn/10 px-5 py-3.5 text-[14.5px]">

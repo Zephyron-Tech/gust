@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Select } from '@/components/Select';
 import { btn, Panel } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 
 const field =
   'h-10 w-full rounded-[10px] border border-line bg-bg px-3 font-mono text-[14.5px] outline-none transition-colors focus:border-accent';
@@ -17,7 +17,7 @@ export type StorageTarget = { slug: string; service: string };
 /** Creates a database for a chosen project from the Storage page. Admins only. */
 export function StorageCreate({ targets }: { targets: StorageTarget[] }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
   const [project, setProject] = useState(targets[0]?.slug ?? '');

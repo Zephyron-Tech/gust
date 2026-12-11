@@ -8,7 +8,7 @@ import { EnvBadge } from '@/components/EnvBadge';
 import { PreviewRow, type PreviewRowData } from '@/components/PreviewRow';
 import { btn, cx, Panel } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 
 type DomainState = 'pending_dns' | 'applying' | 'live' | 'error';
 type ProductionDomain = { host: string; state: DomainState; error: string | null; checkedAt: string | null };
@@ -52,7 +52,7 @@ const cell = 'px-4 py-2.5 text-left';
 export default function DomainsPage({ params }: { params: Promise<{ slug: string; service: string }> }) {
   const { slug, service } = use(params);
   const base = `/api/projects/${slug}/${service}/domains`;
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
   const [data, setData] = useState<DomainsView | null>(null);

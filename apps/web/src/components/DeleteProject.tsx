@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 import { btn, Code, Panel } from './ui';
 
 const field =
@@ -17,7 +17,7 @@ const field =
  */
 export function DeleteProject({ slug, services }: { slug: string; services: string[] }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
 

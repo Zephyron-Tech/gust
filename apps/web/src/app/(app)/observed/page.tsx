@@ -5,12 +5,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { RefreshButton, withMinimumSpin } from '@/components/RefreshButton';
 import { btn, Code, cx, PageHead, Panel, Table, Tag, Td } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
 import { size } from '@/lib/format';
+import { useToast } from '@/lib/toast';
 
 /** Compose stacks on the host that Gust does not deploy. Gust lists them and restarts them, nothing else. */
 export default function ObservedPage() {
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
 

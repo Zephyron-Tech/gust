@@ -34,7 +34,7 @@ export async function syncPullRequests(log: (msg: string) => void) {
     const list = await db
       .select({ id: projects.id, slug: projects.slug, repo: projects.githubRepo })
       .from(projects)
-      .where(and(eq(projects.engine, true), isNotNull(projects.githubRepo)));
+      .where(isNotNull(projects.githubRepo));
     for (const p of list) {
       if (!p.repo) continue;
       try {

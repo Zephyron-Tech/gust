@@ -28,8 +28,8 @@ const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replace(/-/g, ''
 // Creates a project with its first service from an imported repository. It
 // is served on <slug>.<GUST_DOMAIN> right away; a custom domain, when given,
 // waits for its DNS like one added in the Domains tab. Admins only.
-// Every project in short, for the sidebar, the command menu and to tell real
-// deploys from sample ones: its health and the page its name links to.
+// Every project in short, for the sidebar and the command menu: its health
+// and the page its name links to.
 export async function GET(req: Request) {
   const u = await requireUser(req);
   if (u instanceof Response) return u;
@@ -39,7 +39,6 @@ export async function GET(req: Request) {
       const first = p.services.find((s) => s.type === 'app') ?? p.services[0];
       return {
         slug: p.slug,
-        engine: p.engine === true,
         health: p.health,
         domain: p.domain,
         icon: p.icon,
@@ -118,7 +117,6 @@ export async function POST(req: Request) {
         slug: v.slug,
         repo: v.repo,
         domain: host,
-        engine: true,
         githubRepo: v.repo,
         productionBranch: v.branch,
         previewBranches: v.previewBranches,

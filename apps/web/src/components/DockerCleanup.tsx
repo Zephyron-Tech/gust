@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
 import { size } from '@/lib/format';
+import { useToast } from '@/lib/toast';
 import { announceServerChange } from '@/lib/useServerMetrics';
 import { RefreshButton, withMinimumSpin } from './RefreshButton';
 import { btn, PageHead, Panel } from './ui';
@@ -29,7 +29,7 @@ async function sampledAt(): Promise<string | null> {
  * everyone sees what is there.
  */
 export function DockerCleanup() {
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const { data: session } = authClient.useSession();
   const admin = (session?.user as { role?: string } | undefined)?.role === 'admin';
   const [usage, setUsage] = useState<Usage | null>(null);

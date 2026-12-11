@@ -26,7 +26,6 @@ export async function reconcile(log: (line: string) => void) {
     .where(
       and(
         eq(deployments.state, 'live'),
-        eq(projects.engine, true),
         // Production and previews are stopped separately: a stopped part is not restored.
         or(
           and(isNull(deployments.branch), eq(services.stopped, false)),

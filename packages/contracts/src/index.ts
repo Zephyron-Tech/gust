@@ -35,8 +35,6 @@ export const project = z.object({
   health,
   lastDeploy: z.string(),
   services: z.array(service),
-  /** Deployed for real through the engine; the rest is sample data. */
-  engine: z.boolean().optional(),
   productionBranch: z.string().optional(),
   previewBranches: z.array(z.string()).optional(),
   /** Every app service's previews are stopped by hand; production is separate. */

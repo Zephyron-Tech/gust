@@ -2,9 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-
-import { useDemo } from '@/lib/demo';
 import { type AccountView, isJobDone, type Outcome, outcome, type RegistryAction } from '@/lib/registry-action';
+import { useToast } from '@/lib/toast';
 
 const POLL_MS = 3_000;
 const GIVE_UP_MS = 90_000;
@@ -17,7 +16,7 @@ export type Banner = Outcome | { tone: 'info'; text: string };
  */
 export function useRegistryJob(slug: string, status: AccountView) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [busy, setBusy] = useState<RegistryAction | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const before = useRef<AccountView>(null);

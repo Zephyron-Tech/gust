@@ -31,8 +31,6 @@ export const projects = pgTable('projects', {
   slug: text('slug').notNull().unique(),
   repo: text('repo').notNull(),
   domain: text('domain').notNull(),
-  /** Deployed through the engine. Others are sample data until they move over. */
-  engine: boolean('engine').notNull().default(false),
   /** owner/name on GitHub. A GitHub Actions token from this repository may deploy the project. */
   githubRepo: text('github_repo'),
   /** Pushes to this branch deploy to production. */

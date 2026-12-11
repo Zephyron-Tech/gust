@@ -14,9 +14,8 @@ for (const p of sample) {
       slug: p.slug,
       repo: p.repo,
       domain: p.domain,
-      engine: Boolean(p.engine),
       // The demo app lives in this repository, so its workflow may deploy it.
-      githubRepo: p.engine ? 'Zephyron-Tech/gust' : null,
+      githubRepo: p.slug === 'demo' ? 'Zephyron-Tech/gust' : null,
     })
     .onConflictDoNothing();
   for (const s of p.services) {

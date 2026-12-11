@@ -5,31 +5,21 @@ import { useEffect, useRef, useState } from 'react';
 
 import { EnvBadge } from '@/components/EnvBadge';
 import { Segmented } from '@/components/Segmented';
-import { useDemo } from '@/lib/demo';
+import { useServiceDeployments } from '@/lib/deployments';
 import { clock } from '@/lib/format';
-
-const SAMPLE = [
-  'GET /v1/targets?plan=q4 200 18ms',
-  'POST /v1/targets/sync 202 41ms',
-  'sync job enqueued (3 plans)',
-  'GET /healthz 200 1ms',
-  'sync job done in 4.8s',
-  'GET /v1/plans 200 12ms',
-  'slow query 412ms: SELECT … FROM targets WHERE plan_id = $1',
-];
 
 type Line = { ts: string; line: string };
 
 // How long to wait for the engine to open the stream before saying so.
 const ENGINE_SILENT_MS = 15_000;
 
-// Runtime logs of the service. Real projects stream from the engine (Docker
-// logs over SSE); sample projects get a line every second and a half.
-export function LogsView({ slug, service, engine }: { slug: string; service: string; engine: boolean }) {
-  const { deployments } = useDemo();
+// Runtime logs of the service, streamed from the engine (Docker logs over SSE).
+export function LogsView({ slug, service }: { slug: string; service: string }) {
   // One stream per environment: production, or the preview of a branch. The
   // newest live deployment of each is the one running.
-  const live = deployments.filter((d) => d.project === slug && d.service === service && d.state === 'live');
+  const { items } = useServiceDeployments(slug, service, 'live');
+  const live = items ?? [];
+  const loaded = items !== null;
   const envs: string[] = [];
   for (const d of live) {
     const env = environmentOf(d);
@@ -43,13 +33,15 @@ export function LogsView({ slug, service, engine }: { slug: string; service: str
     const env = environmentOf(d);
     return envKey === 'production' ? env.kind === 'production' : env.kind === 'preview' && env.branch === envKey;
   })?.containerId;
-  const [lines, setLines] = useState<Line[]>(() => (engine ? [] : SAMPLE.slice(0, 5).map((line, i) => ({ ts: `15:40:0${i + 2}`, line }))));
+  const [lines, setLines] = useState<Line[]>([]);
   const [paused, setPaused] = useState(false);
-  const [status, setStatus] = useState(engine ? 'Connecting to the container…' : 'Following runtime logs');
+  const [status, setStatus] = useState('Connecting to the container…');
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!engine || paused) return;
+    if (paused) return;
+    // Until the live deployments have loaded there is nothing to say yet.
+    if (!loaded) return;
     if (!containerId) {
       setStatus('No running container in this environment yet.');
       return;
@@ -82,16 +74,7 @@ export function LogsView({ slug, service, engine }: { slug: string; service: str
       window.clearTimeout(silent);
       es.close();
     };
-  }, [engine, containerId, paused]);
-
-  useEffect(() => {
-    if (engine || paused) return;
-    let i = 0;
-    const id = window.setInterval(() => {
-      setLines((l) => [...l.slice(-200), { ts: clock(), line: SAMPLE[i++ % SAMPLE.length] ?? '' }]);
-    }, 1500);
-    return () => clearInterval(id);
-  }, [engine, paused]);
+  }, [loaded, containerId, paused]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll again whenever a new line arrives
   useEffect(() => {
@@ -128,13 +111,11 @@ export function LogsView({ slug, service, engine }: { slug: string; service: str
         {lines.map((l, i) => (
           <div key={i} className="log-in grid grid-cols-[76px_56px_1fr] gap-4">
             <span className="text-[#5d5c74]">{l.ts}</span>
-            <span className={l.line.startsWith('slow') ? 'text-[#f0bd55]' : 'text-[#8b80ff]'}>
-              {l.line.startsWith('slow') ? 'warn' : service}
-            </span>
+            <span className="text-[#8b80ff]">{service}</span>
             <span className="break-all">{l.line}</span>
           </div>
         ))}
-        {engine && lines.length === 0 && <p className="text-[#5d5c74]">Waiting for output…</p>}
+        {lines.length === 0 && <p className="text-[#5d5c74]">Waiting for output…</p>}
       </div>
     </div>
   );

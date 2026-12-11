@@ -14,7 +14,6 @@ export type CollectionItem = {
   slug: string;
   href: string;
   icon: string | null;
-  engine?: boolean;
   domain: string;
   repo: string;
   health: Health;
@@ -57,10 +56,7 @@ function Collection({ items, view }: { items: CollectionItem[]; view: 'grid' | '
               <StateGlow health={p.health} />
               <ProjectIcon slug={p.slug} src={p.icon} size="sm" />
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="truncate font-medium">{p.slug}</span>
-                  {!p.engine && <Tag>sample</Tag>}
-                </span>
+                <span className="block truncate font-medium">{p.slug}</span>
                 <span className="block truncate text-[13px] text-fg-3">{p.domain}</span>
               </span>
               <span className="hidden flex-wrap justify-end gap-1.5 md:flex">
@@ -97,10 +93,7 @@ function Collection({ items, view }: { items: CollectionItem[]; view: 'grid' | '
             <span className="flex min-w-0 items-center gap-3">
               <ProjectIcon slug={p.slug} src={p.icon} />
               <span className="min-w-0">
-                <span className="flex items-center gap-2">
-                  <span className="truncate font-display text-[18px] leading-tight font-semibold tracking-tight">{p.slug}</span>
-                  {!p.engine && <Tag>sample</Tag>}
-                </span>
+                <span className="block truncate font-display text-[18px] leading-tight font-semibold tracking-tight">{p.slug}</span>
                 <span className="block truncate text-[13.5px] text-fg-2">{p.domain}</span>
               </span>
             </span>

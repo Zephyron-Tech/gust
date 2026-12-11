@@ -20,7 +20,7 @@ async function setFlag(serviceId: string, target: PowerTarget, value: boolean) {
 export async function stopService(project: string, service: string, target: PowerTarget, actor: string) {
   const row = await findService(project, service);
   if (!row) throw new DeployError('Service not found');
-  if (row.service.type !== 'app' || !row.project.engine) throw new DeployError('Only engine app services can be stopped here');
+  if (row.service.type !== 'app') throw new DeployError('Only app services can be stopped here');
   if (row.service[flagOf(target)]) return { alreadyStopped: true };
 
   await setFlag(row.service.id, target, true);
@@ -40,7 +40,7 @@ export async function stopService(project: string, service: string, target: Powe
 export async function startService(project: string, service: string, target: PowerTarget, actor: string, author: string) {
   const row = await findService(project, service);
   if (!row) throw new DeployError('Service not found');
-  if (row.service.type !== 'app' || !row.project.engine) throw new DeployError('Only engine app services can be started here');
+  if (row.service.type !== 'app') throw new DeployError('Only app services can be started here');
 
   if (target === 'production') {
     const [live] = await db

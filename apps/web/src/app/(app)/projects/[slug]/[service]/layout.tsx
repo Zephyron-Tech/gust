@@ -88,7 +88,6 @@ export default async function ServiceLayout({
             project={project.slug}
             service={svc.name}
             stateful={svc.type === 'stateful'}
-            engine={project.engine}
             image={svc.image}
             stopped={svc.health === 'stopped'}
           />
@@ -110,7 +109,7 @@ export default async function ServiceLayout({
           </Link>
         ))}
       </div>
-      {project.engine && <EngineNotice />}
+      <EngineNotice />
       <ServiceTabs base={`/projects/${project.slug}/${svc.name}`} stateful={svc.type === 'stateful'} />
       {children}
     </div>

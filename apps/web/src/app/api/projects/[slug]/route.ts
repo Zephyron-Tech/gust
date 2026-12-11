@@ -54,8 +54,9 @@ const RUNNING = ['queued', 'pulling', 'starting', 'healthy'] as const;
  * (cascade), and its running containers on the engine. Admins only, and the
  * request must repeat the slug. Order matters:
  *  1. Reach the engine, so nothing changes if it is down.
- *  2. Turn the project's engine flag off, so the worker's reconcile loop does
- *     not start a new container for a deploy that is about to disappear.
+ *  2. Mark every service stopped (production and previews), so the worker's
+ *     reconcile loop does not start a new container for a deploy that is
+ *     about to disappear.
  *  3. Remove the containers. Traefik routes only running containers, so the
  *     hosts stop answering here.
  *  4. Delete the rows and write the audit event in one transaction.
@@ -95,13 +96,19 @@ export async function DELETE(req: Request, { params }: Ctx) {
   const all = await db.select({ name: services.name, type: services.type }).from(services).where(eq(services.projectId, project.id));
   const volumes = all.filter((s) => s.type === 'stateful').map((s) => `gust_${slug}_${s.name}_data`);
 
-  if (project.engine) await db.update(projects).set({ engine: false }).where(eq(projects.id, project.id));
+  // The flags as they were, to put back if the delete stops halfway.
+  const flags = await db
+    .select({ id: services.id, stopped: services.stopped, previewsStopped: services.previewsStopped })
+    .from(services)
+    .where(eq(services.projectId, project.id));
+  await db.update(services).set({ stopped: true, previewsStopped: true }).where(eq(services.projectId, project.id));
 
   for (const c of containers) {
     const res = await engineFetch(`/v1/containers/${c.id}`, { method: 'DELETE' }).catch(() => null);
     if (!res?.ok) {
-      // Back on the engine, so the project keeps working (and being restored) until the delete is tried again.
-      if (project.engine) await db.update(projects).set({ engine: true }).where(eq(projects.id, project.id));
+      // Flags back as they were, so the project keeps working (and being restored) until the delete is tried again.
+      for (const f of flags)
+        await db.update(services).set({ stopped: f.stopped, previewsStopped: f.previewsStopped }).where(eq(services.id, f.id));
       return Response.json(
         { error: 'Could not remove a container. The project is kept, so the same request can run again.' },
         { status: 502 },

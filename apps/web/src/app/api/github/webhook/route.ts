@@ -1,4 +1,4 @@
-// GitHub App webhook. Keeps each pull request of an engine project up to date and removes the
+// GitHub App webhook. Keeps each pull request of a project up to date and removes the
 // preview of a PR that closed. Signed with GITHUB_WEBHOOK_SECRET; no session, no OIDC.
 import { db, githubWebhookDeliveries, projects, pullRequests } from '@gust/db';
 import { enqueuePreviewRemove } from '@gust/db/queue';
@@ -67,7 +67,7 @@ async function handlePullRequest(action: string, repo: string, pr: PullRequestPa
   const [project] = await db
     .select({ id: projects.id, slug: projects.slug })
     .from(projects)
-    .where(and(sql`lower(${projects.githubRepo}) = lower(${repo})`, eq(projects.engine, true)));
+    .where(sql`lower(${projects.githubRepo}) = lower(${repo})`);
   if (!project) return;
 
   const closed = action === 'closed';

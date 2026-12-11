@@ -1,10 +1,13 @@
 import 'server-only';
 
-import { type Deployment, previewHost } from '@gust/contracts';
+import { type Deployment, type DeployState, previewHost } from '@gust/contracts';
 import { db, deploymentLogs, deployments, projects, services } from '@gust/db';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, type SQL, sql } from 'drizzle-orm';
 
-export type ApiDeployment = Deployment & { containerId?: string; engine: true };
+export type ApiDeployment = Deployment & { containerId?: string };
+
+/** One page of a service's deployments, newest first. `nextCursor` asks for the page after it. */
+export type DeploymentPage = { items: ApiDeployment[]; nextCursor: string | null };
 
 type Row = { d: typeof deployments.$inferSelect; p: string; s: string; pb: string };
 
@@ -30,21 +33,58 @@ function toApi({ d, p, s, pb }: Row, logs: { ts: Date; phase: string; line: stri
     error: d.error ?? undefined,
     containerId: d.containerId ?? undefined,
     logs: logs.map((l) => ({ ts: l.ts.toLocaleTimeString('en-GB', { hour12: false }), phase: l.phase, line: l.line })),
-    engine: true,
   };
 }
 
 const base = () =>
   db
-    .select({ d: deployments, p: projects.slug, s: services.name, pb: projects.productionBranch })
+    .select({
+      d: deployments,
+      p: projects.slug,
+      s: services.name,
+      pb: projects.productionBranch,
+      // The full timestamp as Postgres keeps it (microseconds), so the cursor matches the row exactly.
+      at: sql<string>`${deployments.createdAt}::text`,
+    })
     .from(deployments)
     .innerJoin(services, eq(deployments.serviceId, services.id))
     .innerJoin(projects, eq(services.projectId, projects.id));
 
-export async function listDeployments(project?: string, service?: string) {
-  const where = and(project ? eq(projects.slug, project) : undefined, service ? eq(services.name, service) : undefined);
-  const rows = await base().where(where).orderBy(desc(deployments.createdAt)).limit(100);
-  return rows.map((r) => toApi(r));
+const CURSOR = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?[+-]\d\d(?::\d\d)?)\|(dpl_[a-z0-9]+)$/;
+
+/** Reads a cursor from the query string; null when it is missing or not one of ours. */
+export function parseCursor(raw: string | null | undefined): { at: string; id: string } | null {
+  const m = raw ? CURSOR.exec(raw) : null;
+  return m?.[1] && m[2] ? { at: m[1], id: m[2] } : null;
+}
+
+export const PAGE_SIZE = 20;
+
+/** A project's deployments, or one service's, newest first, one page at a time. */
+export async function listDeployments(q: {
+  project: string;
+  service?: string;
+  cursor?: { at: string; id: string } | null;
+  state?: DeployState;
+  limit?: number;
+}): Promise<DeploymentPage> {
+  const limit = Math.min(Math.max(q.limit ?? PAGE_SIZE, 1), 100);
+  const where: (SQL | undefined)[] = [
+    eq(projects.slug, q.project),
+    q.service ? eq(services.name, q.service) : undefined,
+    q.state ? eq(deployments.state, q.state) : undefined,
+    q.cursor ? sql`(${deployments.createdAt}, ${deployments.id}) < (${q.cursor.at}::timestamptz, ${q.cursor.id})` : undefined,
+  ];
+  const rows = await base()
+    .where(and(...where))
+    .orderBy(desc(deployments.createdAt), desc(deployments.id))
+    .limit(limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page.map((r) => toApi(r)),
+    nextCursor: rows.length > limit && last ? `${last.at}|${last.d.id}` : null,
+  };
 }
 
 export async function getDeployment(id: string) {

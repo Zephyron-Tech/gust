@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { authClient } from '@/lib/auth-client';
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 import { btn } from './ui';
 
 function useAdmin() {
@@ -20,7 +20,7 @@ function useAdmin() {
 export function ServicePower({ project, service, stopped }: { project: string; service: string; stopped: boolean }) {
   const admin = useAdmin();
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!admin) return null;
@@ -58,7 +58,7 @@ export function ServicePower({ project, service, stopped }: { project: string; s
 export function ProjectPower({ project, allStopped }: { project: string; allStopped: boolean }) {
   const admin = useAdmin();
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!admin) return null;
@@ -104,7 +104,7 @@ export function ProjectPower({ project, allStopped }: { project: string; allStop
 export function PreviewsPower({ project, previewsStopped }: { project: string; previewsStopped: boolean }) {
   const admin = useAdmin();
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!admin) return null;

@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { useDemo } from '@/lib/demo';
+import { useToast } from '@/lib/toast';
 import { ConfirmDialog } from './ConfirmDialog';
 import { btn, Code } from './ui';
 
@@ -13,7 +13,7 @@ import { btn, Code } from './ui';
  */
 export function RegistryTagDelete({ repo, tag, digest, alsoTags }: { repo: string; tag: string; digest: string; alsoTags: string[] }) {
   const router = useRouter();
-  const { notify } = useDemo();
+  const { notify } = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
