@@ -100,8 +100,17 @@ export const auth = betterAuth({
         });
       }
       // A failed Authentik callback ends in a redirect to the login page with ?error=.
-      if (ctx.path.startsWith('/oauth2/callback/')) {
+      if (ctx.path.startsWith('/callback/')) {
         const r = ctx.context.returned;
+        // Someone in no Gust group (refused by the user hooks above): back to the login page, which says why.
+        if (r instanceof APIError && r.status === 'FORBIDDEN') {
+          await audit('unknown', 'auth.sign-in-failed', {
+            method: 'authentik',
+            error: 'not_in_gust_group',
+            ip: ctx.request ? clientIp(ctx.request.headers) : null,
+          });
+          return new Response(null, { status: 302, headers: { location: '/login?error=not_in_gust_group' } });
+        }
         const location = r instanceof APIError ? (r.headers as Headers | undefined)?.get?.('location') : null;
         const error = location ? new URL(location, 'http://x').searchParams.get('error') : null;
         if (error) {
@@ -123,8 +132,8 @@ export const auth = betterAuth({
     max: 60,
     customRules: {
       '/sign-in/email': { window: 60, max: 5 },
-      '/sign-in/oauth2': { window: 60, max: 20 },
-      '/oauth2/callback/*': { window: 60, max: 20 },
+      '/sign-in/social': { window: 60, max: 20 },
+      '/callback/*': { window: 60, max: 20 },
     },
   },
   plugins: [
