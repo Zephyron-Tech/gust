@@ -3,7 +3,11 @@
 #
 #   gust status                 containers and their state
 #   gust logs [service]         follow logs (web, engine, worker, traefik, zot, postgres)
-#   gust update                 pull the latest Gust image and restart
+#   gust update [tag]           backup, pull, migrate, restart, wait for health;
+#                               rolls back by itself when the new version fails
+#   gust rollback [image|tag]   back to the image before the last update
+#   gust authentik <cmd>        Authentik beside Gust: install, status, update,
+#                               logs, backup, restore
 #   gust restart [service]      restart everything or one service
 #   gust project <args>         add and change projects (gust project help)
 #   gust break-glass            create or reset the break-glass admin from .env
@@ -16,7 +20,7 @@ GUST_DIR="${GUST_DIR:-/opt/gust}"
 cd "$GUST_DIR"
 
 # Reads one value from .env without sourcing it.
-envval() { sed -n "s/^$1=//p" .env | head -n1 | sed -e 's/^"//' -e 's/"$//'; }
+envval() { sed -n "s/^$1=//p" .env | head -n1 | sed -e "s/^[\"']//" -e "s/[\"']\$//"; }
 
 # Secrets added after the first install. A server installed before Redis
 # gets its password here, on the next update or up.
@@ -40,22 +44,277 @@ ensure_env() {
 
 dc() { docker compose --project-directory "$GUST_DIR" "$@"; }
 
-image() { envval GUST_IMAGE || true; }
+DEFAULT_IMAGE=ghcr.io/zephyron-tech/gust:latest
+# The image to pull on an update: a tag that moves (:latest) or a fixed :<sha>.
+image() { local i; i="$(envval GUST_IMAGE || true)"; echo "${i:-$DEFAULT_IMAGE}"; }
+# The image the stack runs: a local tag gust/installed:<id> made by `gust update`
+# and `gust rollback`, so a restart never starts a :latest that was pulled but
+# not installed, and a rollback target cannot be replaced by a later pull.
+installed() { envval GUST_INSTALLED || true; }
 
-# compose.yml, the Traefik and Zot config and this script come from the
-# image, so an update brings them along.
+# Sets KEY='value' in .env, in place when the key is there, else at the end.
+env_set() {
+  local line="$1='$2'"
+  [ -n "$2" ] || line="$1="
+  if grep -q "^$1=" .env; then
+    L="$line" awk -v k="$1" 'index($0, k "=") == 1 && !done { print ENVIRON["L"]; done = 1; next } { print }' .env > .env.tmp
+    cat .env.tmp > .env && rm -f .env.tmp
+  else
+    printf '%s\n' "$line" >> .env
+  fi
+}
+
+# Tags an image as gust/installed:<first 12 of its id> and prints that tag.
+pin() {
+  local id
+  id="$(docker image inspect --format '{{.Id}}' "$1")" || return 1
+  id="${id#sha256:}"
+  docker tag "$1" "gust/installed:${id:0:12}"
+  echo "gust/installed:${id:0:12}"
+}
+
+# The installed image; on a server from before gust/installed, the one web runs now.
+current_ref() {
+  local ref id
+  ref="$(installed)"
+  if [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1; then echo "$ref"; return; fi
+  id="$(docker inspect --format '{{.Image}}' "$(dc ps -q web 2>/dev/null | head -n1)" 2>/dev/null || true)"
+  if [ -n "$id" ]; then pin "$id"; return; fi
+  docker image inspect "$(image)" >/dev/null 2>&1 && pin "$(image)" || true
+}
+
+# Version of an image (GUST_VERSION, the commit it was built from).
+version_of() { docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^GUST_VERSION=//p' | head -n1; }
+
+# compose.yml, the Traefik config, the Authentik templates and this script come
+# from the image, so an update (or a rollback) brings its own along.
 sync_files() {
-  local img cid
-  img="$(image)"
-  img="${img:-ghcr.io/zephyron-tech/gust:latest}"
+  local img="${1:-$(installed)}" cid
+  img="${img:-$(image)}"
   cid="$(docker create "$img")"
-  mkdir -p traefik/dynamic
+  mkdir -p traefik/dynamic lib authentik
   docker cp "$cid:/gust/infra/prod/compose.yml" compose.yml
   docker cp "$cid:/gust/infra/prod/traefik/dynamic/gust.yml" traefik/dynamic/gust.yml
   rm -f traefik/dynamic.yml
+  docker cp "$cid:/gust/infra/prod/lib/." lib/ 2>/dev/null || true
+  docker cp "$cid:/gust/infra/prod/authentik/." authentik/ 2>/dev/null || true
   docker cp "$cid:/gust/infra/prod/gust" gust.new
   docker rm "$cid" >/dev/null
   chmod +x gust.new && mv gust.new gust
+}
+
+SERVICES="traefik socket-proxy postgres redis zot engine web worker"
+
+# Waits until every long-running service reports healthy. Fails on timeout.
+wait_healthy() {
+  local deadline=$((SECONDS + ${GUST_HEALTH_TIMEOUT:-240})) svc id st bad
+  printf 'Waiting for health'
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    bad=""
+    for svc in $SERVICES; do
+      id="$(dc ps -q "$svc" 2>/dev/null | head -n1)"
+      st="$( [ -n "$id" ] && docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || echo missing)"
+      case "$st" in healthy) ;; *) bad="$bad $svc:$st" ;; esac
+    done
+    if [ -z "$bad" ]; then echo " ok"; return 0; fi
+    printf '.'; sleep 3
+  done
+  echo
+  echo "Not healthy:$bad" >&2
+  return 1
+}
+
+# Deploys wait during an update: running ones finish, then the worker stops, so
+# new ones stay queued in pg-boss until the new worker takes them.
+quiesce() {
+  local deadline=$((SECONDS + ${GUST_DEPLOY_WAIT:-600})) n
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    n="$(dc exec -T postgres psql -U gust -d gust -tAc \
+      "select count(*) from deployments where state in ('pulling','starting','healthy')" 2>/dev/null | tr -d '[:space:]' || true)"
+    [ "${n:-0}" = 0 ] && break
+    echo "Waiting for $n running deploy(s) to finish..."
+    sleep 5
+  done
+  dc stop -t 40 worker >/dev/null 2>&1 || true
+}
+
+# Installs one image: its files, its migrations, the stack, then waits for health.
+apply() {
+  sync_files "$1"
+  env_set GUST_INSTALLED "$1"
+  ensure_env
+  # The fresh copy of this script carries the compose file of the same image.
+  dc up -d --remove-orphans && wait_healthy
+}
+
+LOCK="$GUST_DIR/state/update.lock"
+take_lock() {
+  mkdir -p state
+  exec 9>"$LOCK"
+  flock -n 9 || { echo "Another update or rollback is running." >&2; exit 75; }
+}
+
+# gust update [tag]: backup, pull, migrate, start, wait for health; on any
+# failure, back to the image that ran before.
+update() {
+  take_lock
+  local want="${1:-}" pull prev next
+  pull="$(image)"
+  if [ -n "$want" ]; then pull="${pull%:*}:$want"; fi
+  prev="$(current_ref)"
+  echo "Installed: ${prev:-none} ($(version_of "$prev" 2>/dev/null || true))"
+  echo "Pulling $pull"
+  docker pull -q "$pull" >/dev/null || docker image inspect "$pull" >/dev/null 2>&1 || { echo "Cannot pull $pull" >&2; exit 1; }
+  next="$(pin "$pull")"
+  if [ "$next" = "$prev" ] && [ "${GUST_FORCE:-0}" != 1 ]; then
+    echo "Already on $next ($(version_of "$next")). Nothing to do."
+    return 0
+  fi
+  "$GUST_DIR/gust" backup || { echo "Backup failed: nothing was changed." >&2; exit 1; }
+  printf '%s\n' "$prev" > state/previous
+  quiesce
+  echo "Installing $next ($(version_of "$next"))"
+  if apply "$next"; then
+    echo "Gust updated to $(version_of "$next")."
+    return 0
+  fi
+  echo "Update failed. Rolling back to $prev." >&2
+  printf '%s\n' "$next" > state/failed
+  notify "Gust update to $(version_of "$next") failed on $(hostname); rolled back to $(version_of "$prev")."
+  [ -n "$prev" ] || { echo "No previous image to roll back to." >&2; exit 1; }
+  GUST_LOCKED=1 rollback "$prev" || true
+  exit 1
+}
+
+# gust rollback [image]: the image before the last update, or one given.
+rollback() {
+  [ "${GUST_LOCKED:-0}" = 1 ] || take_lock
+  local target="${1:-}" from
+  [ -n "$target" ] || target="$(cat state/previous 2>/dev/null || true)"
+  [ -n "$target" ] || { echo "No previous image recorded. Usage: gust rollback <image or tag>" >&2; exit 1; }
+  if ! docker image inspect "$target" >/dev/null 2>&1; then
+    case "$target" in */* | *:*) ;; *) target="$(image)"; target="${target%:*}:${1}" ;; esac
+    docker pull -q "$target" >/dev/null || { echo "No such image: $target" >&2; exit 1; }
+  fi
+  target="$(pin "$target")"
+  from="$(installed)"
+  quiesce
+  echo "Rolling back to $target ($(version_of "$target"))"
+  # Migrations are expand-only (CLAUDE.md), so the older code runs on the newer schema.
+  if apply "$target"; then
+    # A manual rollback can be undone with another; after a failed update the
+    # failed image is in state/failed, not offered as the next rollback target.
+    if [ "${GUST_LOCKED:-0}" != 1 ] && [ -n "$from" ] && [ "$from" != "$target" ]; then printf '%s\n' "$from" > state/previous; fi
+    echo "Rolled back to $(version_of "$target")."
+  else
+    notify "Gust rollback failed on $(hostname). Restore a backup: gust restore"
+    echo "Rollback failed. See gust status and gust logs; last resort: gust restore <backup>." >&2
+    exit 1
+  fi
+}
+
+# ── Authentik beside Gust (/opt/authentik) ─────────────────────────────────
+AK_DIR="${AUTHENTIK_DIR:-/opt/authentik}"
+akdc() { docker compose --project-directory "$AK_DIR" "$@"; }
+akval() { sed -n "s/^$1=//p" "$AK_DIR/.env" 2>/dev/null | head -n1 | sed -e "s/^[\"']//" -e "s/[\"']\$//"; }
+randpw() { openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+
+ak_wait() {
+  local deadline=$((SECONDS + 300)) st
+  printf 'Waiting for Authentik'
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    st="$(docker inspect --format '{{.State.Health.Status}}' "$(akdc ps -q server | head -n1)" 2>/dev/null || true)"
+    [ "$st" = healthy ] && { echo " ok"; return 0; }
+    printf '.'; sleep 5
+  done
+  echo; return 1
+}
+
+authentik() {
+  local sub="${1:-status}"
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    install)
+      # gust authentik install [domain] [--no-start]; --no-start for a migration (restore first).
+      local domain="" start=1 a
+      for a in "$@"; do case "$a" in --no-start) start=0 ;; *) domain="$a" ;; esac; done
+      domain="${domain:-$(akval AUTHENTIK_DOMAIN)}"
+      domain="${domain:-$(envval AUTHENTIK_DOMAIN || true)}"
+      domain="${domain:-auth.zephyron.tech}"
+      [ -f authentik/compose.yml ] || sync_files
+      mkdir -p "$AK_DIR/data" "$AK_DIR/custom-templates"
+      chown -R 1000:1000 "$AK_DIR/data" "$AK_DIR/custom-templates" 2>/dev/null || true
+      cp authentik/compose.yml "$AK_DIR/compose.yml"
+      if [ ! -f "$AK_DIR/.env" ]; then
+        ( umask 077; printf "# Authentik beside Gust. Keep private: the secret key decrypts its data.\nAUTHENTIK_DOMAIN='%s'\nAUTHENTIK_TAG=''\nPG_PASS='%s'\nAUTHENTIK_SECRET_KEY='%s'\n" \
+          "$domain" "$(randpw 40)" "$(randpw 60)" > "$AK_DIR/.env" )
+      fi
+      sed "s/__AUTHENTIK_DOMAIN__/$domain/" authentik/traefik.yml > traefik/dynamic/authentik.yml
+      env_set AUTHENTIK_DOMAIN "$domain"
+      if [ -d /etc/cron.d ] && [ -w /etc/cron.d ]; then
+        echo "45 3 * * * root GUST_DIR=$GUST_DIR /usr/local/bin/gust authentik backup >/dev/null 2>&1" > /etc/cron.d/gust-authentik-backup
+      fi
+      if [ "$start" = 1 ]; then
+        akdc up -d && ak_wait
+        echo "Authentik runs at https://$domain. A fresh one: https://$domain/if/flow/initial-setup/"
+      else
+        akdc up -d postgresql
+        echo "Authentik's database is up; restore with: gust authentik restore <dump> [data.tar.gz]"
+      fi
+      ;;
+    status)
+      akdc ps
+      echo "Version: $(docker inspect --format '{{.Config.Image}}' "$(akdc ps -q server | head -n1)" 2>/dev/null || echo 'not running')"
+      ;;
+    logs) akdc logs -f --tail 200 "$@" ;;
+    update)
+      # gust authentik update [version]: backup, then the new version. Authentik's
+      # migrations do not go back: a failed update is undone with restore.
+      if [ -n "${1:-}" ]; then sed -i "s/^AUTHENTIK_TAG=.*/AUTHENTIK_TAG='$1'/" "$AK_DIR/.env"; fi
+      if [ -f authentik/compose.yml ]; then cp authentik/compose.yml "$AK_DIR/compose.yml"; fi
+      authentik backup
+      if ! { akdc pull -q && akdc up -d && ak_wait; }; then
+        notify "Authentik update failed on $(hostname)"
+        echo "Authentik is not healthy. Backup in $GUST_DIR/backups/authentik: gust authentik restore <dump> <data>" >&2
+        exit 1
+      fi
+      ;;
+    backup)
+      local dir="$GUST_DIR/backups/authentik" stamp
+      stamp="$(date +%Y-%m-%d-%H%M)"
+      mkdir -p "$dir" && chmod 700 "$dir"
+      akdc exec -T postgresql pg_dump -U authentik -d authentik -Fc > "$dir/authentik-$stamp.dump.tmp"
+      mv "$dir/authentik-$stamp.dump.tmp" "$dir/authentik-$stamp.dump"
+      tar -C "$AK_DIR" -czf "$dir/authentik-data-$stamp.tar.gz" data custom-templates .env
+      chmod 600 "$dir"/authentik-*"$stamp"*
+      find "$dir" -name 'authentik-*' -mtime +14 -delete
+      echo "$dir/authentik-$stamp.dump"
+      ;;
+    restore)
+      # gust authentik restore <dump: pg_dump -Fc or .sql[.gz]> [data.tar.gz]
+      local dump="${1:?usage: gust authentik restore <dump> [data.tar.gz]}" data="${2:-}" answer
+      [ -f "$dump" ] || { echo "No such file: $dump" >&2; exit 1; }
+      read -r -p "Replace Authentik's database with $dump? Type yes: " answer
+      [ "$answer" = yes ] || { echo "Cancelled."; exit 1; }
+      akdc stop server worker 2>/dev/null || true
+      akdc up -d postgresql
+      sleep 3
+      akdc exec -T postgresql psql -q -U authentik -d postgres -v ON_ERROR_STOP=1 \
+        -c 'DROP DATABASE IF EXISTS authentik WITH (FORCE)' -c 'CREATE DATABASE authentik OWNER authentik'
+      case "$dump" in
+        *.sql.gz) gunzip -c "$dump" | akdc exec -T postgresql psql -q -U authentik -d authentik -v ON_ERROR_STOP=1 >/dev/null ;;
+        *.sql) akdc exec -T postgresql psql -q -U authentik -d authentik -v ON_ERROR_STOP=1 < "$dump" >/dev/null ;;
+        *) akdc exec -T postgresql pg_restore -U authentik -d authentik --no-owner --role=authentik < "$dump" ;;
+      esac
+      if [ -n "$data" ]; then
+        # Files only; the .env here keeps this server's passwords, see the runbook for the secret key.
+        tar -C "$AK_DIR" -xzf "$data" --exclude=.env
+        chown -R 1000:1000 "$AK_DIR/data" "$AK_DIR/custom-templates" 2>/dev/null || true
+      fi
+      akdc up -d && ak_wait
+      ;;
+    *) echo "gust authentik install [domain] [--no-start] | status | update [version] | logs | backup | restore <dump> [data]" >&2; exit 64 ;;
+  esac
 }
 
 # Update requests from the web UI. The web container only writes request files
@@ -64,11 +323,12 @@ sync_files() {
 REQ="$GUST_DIR/requests"
 STATUS="$REQ/status.json"
 
-img_ref() { local i; i="$(image)"; echo "${i:-ghcr.io/zephyron-tech/gust:latest}"; }
+img_ref() { image; }
 
 # Digest of the image on this host, and of the newest one on the registry.
 digest_local() {
-  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$(img_ref)" 2>/dev/null \
+  local ref; ref="$(installed)"
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${ref:-$(img_ref)}" 2>/dev/null \
     | sed -n 's/^.*@\(sha256:[a-f0-9]*\)$/\1/p' | head -n1 || true
 }
 digest_remote() {
@@ -174,6 +434,7 @@ registry_status() {
 server_status() {
   mkdir -p "$REQ"
   local os vcpu ram disk uptime
+  # shellcheck disable=SC1091
   os="$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}" | tr -d '"\\')"
   vcpu="$(nproc)"
   ram="$(awk '/MemTotal/ {printf "%d", $2 / 1048576 + 0.5}' /proc/meminfo)"
@@ -190,8 +451,8 @@ requests_run() {
     rm -f "$REQ/install" "$REQ/check"
     write_status running install "$(digest_local)" "$(digest_remote)"
     local state=failed
-    # A backup first, so a bad update can be restored with gust restore.
-    if { "$GUST_DIR/gust" backup && "$GUST_DIR/gust" update; } >"$REQ/update.log" 2>&1; then state=ok; fi
+    # gust update takes a backup first and rolls back by itself when the new version fails.
+    if "$GUST_DIR/gust" update >"$REQ/update.log" 2>&1; then state=ok; fi
     write_status "$state" install "$(digest_local)" "$(digest_remote)"
     if [ "$state" = failed ]; then notify "Gust update failed on $(hostname). Log: $REQ/update.log"; fi
   elif [ -f "$REQ/check" ]; then
@@ -220,25 +481,29 @@ case "$cmd" in
     dc logs -f --tail 200 "$@"
     ;;
   update)
-    img="$(image)"
-    docker pull "${img:-ghcr.io/zephyron-tech/gust:latest}"
-    sync_files
-    ensure_env
-    dc up -d --remove-orphans
-    echo "Gust updated."
+    update "$@"
+    ;;
+  rollback)
+    rollback "$@"
+    ;;
+  authentik)
+    authentik "$@"
     ;;
   restart)
     dc restart "$@"
     ;;
   up)
     ensure_env
+    [ -n "$(installed)" ] || env_set GUST_INSTALLED "$(current_ref)"
     dc up -d --remove-orphans
+    if [ "${1:-}" = --wait ]; then wait_healthy; fi
     ;;
   project)
     dc run --rm -T migrate project "$@"
     ;;
   break-glass)
-    dc run --rm -T -e BREAK_GLASS_EMAIL="$(envval BREAK_GLASS_EMAIL)" -e BREAK_GLASS_PASSWORD="$(envval BREAK_GLASS_PASSWORD)" migrate break-glass
+    # The migrate service has both values from .env; web never sees the password.
+    dc run --rm -T migrate break-glass
     ;;
   registry)
     # Per-project accounts are made with "gust project add" and the worker writes their GitHub secrets.
@@ -306,7 +571,7 @@ case "$cmd" in
     requests_run
     ;;
   help | -h | --help)
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
     ;;
   *)
     echo "Unknown command: $cmd (gust help)" >&2

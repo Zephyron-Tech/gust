@@ -19,9 +19,9 @@ x-logging: &logging
   logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
 
 x-app: &app
-  # `gust` sets GUST_IMAGE to the exact image it installed (state/current), so a
+  # GUST_INSTALLED (set by `gust`) is the exact image installed, so a
   # restart never picks up a newer :latest that was pulled but not installed.
-  image: ${GUST_IMAGE:-ghcr.io/zephyron-tech/gust:latest}
+  image: ${GUST_INSTALLED:-${GUST_IMAGE:-ghcr.io/zephyron-tech/gust:latest}}
   restart: unless-stopped
   <<: *logging
 
