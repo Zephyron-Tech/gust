@@ -13,16 +13,16 @@
     "@gust/contracts": "workspace:*",
     "@gust/db": "workspace:*",
     "drizzle-orm": "0.45.4",
-    "jose": "6.2.15",
-    "libsodium-wrappers": "~0.7.16",
-    "pg-boss": "12.38.0",
-    "redis": "6.2.1"
+    "jose": "6.3.1",
+    "libsodium-wrappers": "~0.8.4",
+    "pg-boss": "12.41.0",
+    "redis": "6.4.0"
   },
   "devDependencies": {
-    "@types/libsodium-wrappers": "~0.7.14",
+    "@types/libsodium-wrappers": "~0.8.2",
     "@types/node": "24.19.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }

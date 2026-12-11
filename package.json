@@ -23,8 +23,8 @@
     "dev:worker": "pnpm --filter @gust/worker dev"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "turbo": "2.11.10",
+    "@biomejs/biome": "2.6.10",
+    "turbo": "2.11.14",
     "typescript": "7.0.2"
   }
 }
