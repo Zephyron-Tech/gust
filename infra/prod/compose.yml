@@ -172,7 +172,7 @@ services:
   # server, one ACL user per database, limited to its key prefix. The password
   # is required: without it apps on gust_data would reach every project's keys.
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:8.12.1-alpine
     restart: unless-stopped
     command: [redis-server, --requirepass, "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", --appendonly, "yes"]
     environment:
