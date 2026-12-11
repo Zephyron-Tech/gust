@@ -3,56 +3,86 @@
 #
 # Networks:
 #   gust_edge      Traefik, the web UI, the registry and every app Gust deploys
-#   gust_internal  Postgres, socket proxy, engine, worker, web, registry
-#   gust_control   Traefik and the engine only (routing config, Traefik API)
-#   gust_data      Postgres and the apps of projects that have a database (docs/databases.md)
-# Traefik never reaches the database or the Docker socket.
+#   gust_internal  Postgres, Redis, engine, worker, web, registry
+#   gust_control   Traefik and the engine only (routing config, Traefik API); no internet
+#   gust_docker    The socket proxy and the engine only; no internet
+#   gust_data      Postgres, Redis and the apps of projects that have a database (docs/databases.md)
+#   gust_auth      Traefik and Authentik's server (/opt/authentik, docs/install.md)
+# Traefik never reaches the database or the Docker socket, and nothing but the
+# engine reaches the socket proxy.
+#
+# Every secret is required (${VAR:?}): a missing one stops `docker compose`
+# before anything starts, instead of starting a service with an empty password.
 name: gust
 
-x-app: &app
-  image: ${GUST_IMAGE:-ghcr.io/zephyron-tech/gust:latest}
-  restart: unless-stopped
+x-logging: &logging
   logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+x-app: &app
+  # GUST_INSTALLED (set by `gust`) is the exact image installed, so a
+  # restart never picks up a newer :latest that was pulled but not installed.
+  image: ${GUST_INSTALLED:-${GUST_IMAGE:-ghcr.io/zephyron-tech/gust:latest}}
+  restart: unless-stopped
+  <<: *logging
+
+x-db-url: &db-url postgres://gust:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/gust
 
 services:
   traefik:
-    image: traefik:v3.6
+    image: traefik:v3.6.25
     restart: unless-stopped
-    command:
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
-      - --entrypoints.websecure.address=:443
-      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=600s
-      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
-      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
-      # Wildcard certificates (GUST_WILDCARD_ZONES) over DNS-01 through the WEDOS API. Each
-      # resolver needs its own storage file.
-      - --certificatesresolvers.wedos.acme.email=${ACME_EMAIL}
-      - --certificatesresolvers.wedos.acme.storage=/letsencrypt/acme-wedos.json
-      - --certificatesresolvers.wedos.acme.dnschallenge.provider=wedos
-      - --providers.http.endpoint=http://engine:4100/internal/traefik
-      - --providers.http.pollInterval=1s
-      - --providers.http.headers.Authorization=Bearer ${ENGINE_TOKEN}
-      - --providers.providersThrottleDuration=0s
-      - --providers.file.filename=/etc/traefik/dynamic.yml
-      - --api.insecure=true
-      - --ping=true
-      - --log.level=INFO
+    # Static configuration from the environment, not the command line: the
+    # engine token must not show up in `ps` on the host.
     environment:
-      GUST_DOMAIN: ${GUST_DOMAIN}
-      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN}
+      TRAEFIK_ENTRYPOINTS_WEB_ADDRESS: ":80"
+      TRAEFIK_ENTRYPOINTS_WEB_HTTP_REDIRECTIONS_ENTRYPOINT_TO: websecure
+      TRAEFIK_ENTRYPOINTS_WEB_HTTP_REDIRECTIONS_ENTRYPOINT_SCHEME: https
+      TRAEFIK_ENTRYPOINTS_WEBSECURE_ADDRESS: ":443"
+      TRAEFIK_ENTRYPOINTS_WEBSECURE_TRANSPORT_RESPONDINGTIMEOUTS_READTIMEOUT: 600s
+      # API and ping. Not published; the API router (traefik/dynamic/gust.yml)
+      # answers only clients on gust_control, i.e. the engine.
+      TRAEFIK_ENTRYPOINTS_TRAEFIK_ADDRESS: ":8080"
+      TRAEFIK_API: "true"
+      TRAEFIK_API_DASHBOARD: "false"
+      TRAEFIK_PING: "true"
+      TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_STORAGE: /letsencrypt/acme.json
+      TRAEFIK_CERTIFICATESRESOLVERS_LE_ACME_HTTPCHALLENGE_ENTRYPOINT: web
+      # Wildcard certificates (GUST_WILDCARD_ZONES) over DNS-01 through the WEDOS
+      # API. Each resolver needs its own storage file.
+      TRAEFIK_CERTIFICATESRESOLVERS_WEDOS_ACME_EMAIL: ${ACME_EMAIL}
+      TRAEFIK_CERTIFICATESRESOLVERS_WEDOS_ACME_STORAGE: /letsencrypt/acme-wedos.json
+      TRAEFIK_CERTIFICATESRESOLVERS_WEDOS_ACME_DNSCHALLENGE_PROVIDER: wedos
+      TRAEFIK_PROVIDERS_HTTP_ENDPOINT: http://engine:4100/internal/traefik
+      TRAEFIK_PROVIDERS_HTTP_POLLINTERVAL: 1s
+      TRAEFIK_PROVIDERS_HTTP_HEADERS_AUTHORIZATION: Bearer ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
+      TRAEFIK_PROVIDERS_PROVIDERSTHROTTLEDURATION: 0s
+      # Gust's own routes (gust.yml, from the image) and Authentik's (authentik.yml,
+      # written by `gust authentik install`).
+      TRAEFIK_PROVIDERS_FILE_DIRECTORY: /etc/traefik/dynamic
+      TRAEFIK_PROVIDERS_FILE_WATCH: "true"
+      TRAEFIK_LOG_LEVEL: INFO
+      # Read by the templates in traefik/dynamic/gust.yml.
+      GUST_DOMAIN: ${GUST_DOMAIN:?set GUST_DOMAIN in .env}
+      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN:?set REGISTRY_DOMAIN in .env}
+      GUST_CONTROL_SUBNET: ${GUST_CONTROL_SUBNET:-10.250.250.0/24}
       WEDOS_USERNAME: ${WEDOS_USERNAME:-}
       WEDOS_WAPI_PASSWORD: ${WEDOS_WAPI_PASSWORD:-}
     volumes:
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
       - letsencrypt:/letsencrypt
     ports:
       - 80:80
       - 443:443
-    networks: [gust_edge, gust_control]
-    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    networks: [gust_edge, gust_control, gust_auth]
+    mem_limit: ${GUST_TRAEFIK_MEMORY:-512m}
+    healthcheck:
+      test: [CMD, traefik, healthcheck, --ping]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    <<: *logging
 
   # The only container with the Docker socket; the engine talks to Docker
   # through it, limited to the API sections deploys need.
@@ -85,31 +115,62 @@ services:
       SYSTEM: 0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [gust_internal]
-    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    networks: [gust_docker]
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:2375/_ping | grep -q OK"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    <<: *logging
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine3.23
     restart: unless-stopped
+    # Tuned for the 12 GB VPS; the PG_* overrides are for smaller machines.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-2GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-6GB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-200}
+      - -c
+      - work_mem=${PG_WORK_MEM:-16MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-512MB}
+      - -c
+      - wal_buffers=16MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - max_wal_size=2GB
     environment:
       POSTGRES_USER: gust
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: gust
     volumes:
       - postgres:/var/lib/postgresql/data
     networks: [gust_internal, gust_data]
+    shm_size: 1g
+    mem_limit: ${GUST_POSTGRES_MEMORY:-4g}
     healthcheck:
       test: [CMD-SHELL, pg_isready -U gust]
       interval: 5s
       timeout: 3s
       retries: 20
-    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    <<: *logging
 
   # Shared Redis for project databases of kind redis (docs/databases.md). One
   # server, one ACL user per database, limited to its key prefix. The password
   # is required: without it apps on gust_data would reach every project's keys.
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     restart: unless-stopped
     command: [redis-server, --requirepass, "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", --appendonly, "yes"]
     environment:
@@ -117,12 +178,13 @@ services:
     volumes:
       - redis:/data
     networks: [gust_internal, gust_data]
+    mem_limit: ${GUST_REDIS_MEMORY:-1g}
     healthcheck:
       test: [CMD-SHELL, "redis-cli --no-auth-warning ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
-    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    <<: *logging
 
   # Gust's registry. Each project pushes with its own account (ci-<slug>) through
   # Traefik; the Docker daemon on this host pulls from 127.0.0.1:5050 with the
@@ -135,20 +197,38 @@ services:
     volumes:
       - registry-auth:/etc/zot-auth:ro
       - zot:/var/lib/registry
+      # Zot's image has no shell: the health check borrows a static busybox.
+      - type: image
+        source: busybox:1.37.0-musl
+        target: /hc
+        read_only: true
     ports:
       - 127.0.0.1:5050:5000
     networks: [gust_edge, gust_internal]
-    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    mem_limit: ${GUST_ZOT_MEMORY:-1g}
+    healthcheck:
+      test: [CMD, /hc/bin/wget, -q, -O, /dev/null, "http://127.0.0.1:5000/livez"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    <<: *logging
 
+  # Migrations, and the one-off admin commands (gust project, gust break-glass).
+  # The break-glass password lives here only, never in the long-running web.
   migrate:
     <<: *app
     command: [migrate]
     restart: "no"
     environment:
-      DATABASE_URL: postgres://gust:${POSTGRES_PASSWORD}@postgres:5432/gust
+      DATABASE_URL: *db-url
+      GUST_MASTER_KEY: ${GUST_MASTER_KEY:?set GUST_MASTER_KEY in .env}
+      BREAK_GLASS_EMAIL: ${BREAK_GLASS_EMAIL:?set BREAK_GLASS_EMAIL in .env}
+      BREAK_GLASS_PASSWORD: ${BREAK_GLASS_PASSWORD:?set BREAK_GLASS_PASSWORD in .env}
     depends_on:
       postgres: { condition: service_healthy }
     networks: [gust_internal]
+    mem_limit: 768m
 
   engine:
     <<: *app
@@ -156,7 +236,7 @@ services:
     environment:
       DOCKER_HOST: tcp://socket-proxy:2375
       TRAEFIK_API: http://traefik:8080
-      ENGINE_TOKEN: ${ENGINE_TOKEN}
+      ENGINE_TOKEN: ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
       HOST: 0.0.0.0
       PORT: 4100
       GUST_TLS_RESOLVER: ${GUST_TLS_RESOLVER-le}
@@ -165,39 +245,47 @@ services:
       GUST_WILDCARD_RESOLVER: wedos
       REGISTRY_HOST: 127.0.0.1:5050
       REGISTRY_USERNAME: gust
-      REGISTRY_PASSWORD: ${REGISTRY_PULL_PASSWORD}
-    depends_on: [socket-proxy]
-    networks: [gust_internal, gust_control]
+      REGISTRY_PASSWORD: ${REGISTRY_PULL_PASSWORD:?set REGISTRY_PULL_PASSWORD in .env}
+      # Unused app images: how many to keep per repository (apps/engine/src/cleanup.ts).
+      GUST_KEEP_IMAGES: ${GUST_KEEP_IMAGES:-5}
+    depends_on:
+      socket-proxy: { condition: service_healthy }
+    networks: [gust_internal, gust_control, gust_docker]
+    mem_limit: ${GUST_ENGINE_MEMORY:-512m}
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:4100/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
 
   web:
     <<: *app
     command: [web]
     environment:
-      DATABASE_URL: postgres://gust:${POSTGRES_PASSWORD}@postgres:5432/gust
+      DATABASE_URL: *db-url
       ENGINE_URL: http://engine:4100
-      ENGINE_TOKEN: ${ENGINE_TOKEN}
+      ENGINE_TOKEN: ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
       REGISTRY_URL: http://zot:5000
       REGISTRY_HOST: 127.0.0.1:5050
       REGISTRY_USERNAME: gust
-      REGISTRY_PASSWORD: ${REGISTRY_PULL_PASSWORD}
+      REGISTRY_PASSWORD: ${REGISTRY_PULL_PASSWORD:?set REGISTRY_PULL_PASSWORD in .env}
       # Deletes tags (admin only, from the Registry page). Never leaves web and worker.
-      REGISTRY_ADMIN_PASSWORD: ${REGISTRY_ADMIN_PASSWORD}
+      REGISTRY_ADMIN_PASSWORD: ${REGISTRY_ADMIN_PASSWORD:?set REGISTRY_ADMIN_PASSWORD in .env}
       BETTER_AUTH_URL: ${GUST_URL:-https://${GUST_DOMAIN}}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
       AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-}
       AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-}
       AUTHENTIK_CLIENT_SECRET: ${AUTHENTIK_CLIENT_SECRET:-}
       GUST_ADMIN_GROUP: ${GUST_ADMIN_GROUP:-gust-admin}
-      GUST_MASTER_KEY: ${GUST_MASTER_KEY}
+      GUST_MASTER_KEY: ${GUST_MASTER_KEY:?set GUST_MASTER_KEY in .env}
       GITHUB_OIDC_AUDIENCE: ${GITHUB_OIDC_AUDIENCE:-${GUST_DOMAIN}}
       GITHUB_ALLOWED_OWNERS: ${GITHUB_ALLOWED_OWNERS:-Zephyron-Tech}
-      BREAK_GLASS_EMAIL: ${BREAK_GLASS_EMAIL}
-      BREAK_GLASS_PASSWORD: ${BREAK_GLASS_PASSWORD}
       GUST_SERVER_IP: ${GUST_SERVER_IP:-}
-      GUST_DOMAIN: ${GUST_DOMAIN}
+      GUST_DOMAIN: ${GUST_DOMAIN:?set GUST_DOMAIN in .env}
       # Automatic host for a project's main branch: <slug>.<GUST_TEMP_DOMAIN>.
       GUST_TEMP_DOMAIN: ${GUST_TEMP_DOMAIN:-}
-      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN}
+      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN:?set REGISTRY_DOMAIN in .env}
       # Only whether a Discord webhook is set; the URL itself stays on the host.
       DISCORD_SET: ${DISCORD_WEBHOOK_URL:+yes}
       # Only whether a heartbeat URL is set; the URL itself stays on the host.
@@ -206,43 +294,61 @@ services:
       # Only whether a key is set; the key itself never reaches the web container.
       GITHUB_APP_KEY_SET: ${GITHUB_APP_PRIVATE_KEY:+yes}
       # Signs the GitHub App webhook that opens and closes pull request previews.
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?set GITHUB_WEBHOOK_SECRET in .env}
       # Only this folder is shared with the host: update requests in, status.json out.
       GUST_REQUESTS_DIR: /gust-requests
     volumes:
       - ./requests:/gust-requests
     depends_on:
       migrate: { condition: service_completed_successfully }
+      engine: { condition: service_healthy }
     networks: [gust_edge, gust_internal]
+    mem_limit: ${GUST_WEB_MEMORY:-1g}
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:3100/api/auth/ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
   worker:
     <<: *app
     command: [worker]
     environment:
       BACKUP_DIR: /backups
-      DATABASE_URL: postgres://gust:${POSTGRES_PASSWORD}@postgres:5432/gust
+      DATABASE_URL: *db-url
       REDIS_ADMIN_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379
       ENGINE_URL: http://engine:4100
-      ENGINE_TOKEN: ${ENGINE_TOKEN}
+      ENGINE_TOKEN: ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
       REGISTRY_HOST: 127.0.0.1:5050
-      GUST_MASTER_KEY: ${GUST_MASTER_KEY}
+      GUST_MASTER_KEY: ${GUST_MASTER_KEY:?set GUST_MASTER_KEY in .env}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
       GUST_PUBLIC_URL: ${GUST_URL:-https://${GUST_DOMAIN}}
-      GUST_DOMAIN: ${GUST_DOMAIN}
+      GUST_DOMAIN: ${GUST_DOMAIN:?set GUST_DOMAIN in .env}
       # Custom domains are verified against it before they are routed.
       GUST_SERVER_IP: ${GUST_SERVER_IP:-}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
       # Registry accounts: the worker writes Zot's files, then the engine restarts Zot.
       REGISTRY_AUTH_DIR: /registry-auth
-      REGISTRY_PULL_PASSWORD: ${REGISTRY_PULL_PASSWORD}
-      REGISTRY_ADMIN_PASSWORD: ${REGISTRY_ADMIN_PASSWORD}
+      REGISTRY_PULL_PASSWORD: ${REGISTRY_PULL_PASSWORD:?set REGISTRY_PULL_PASSWORD in .env}
+      REGISTRY_ADMIN_PASSWORD: ${REGISTRY_ADMIN_PASSWORD:?set REGISTRY_ADMIN_PASSWORD in .env}
     depends_on:
       migrate: { condition: service_completed_successfully }
+      engine: { condition: service_healthy }
+      redis: { condition: service_healthy }
     volumes:
       - ./backups:/backups
       - registry-auth:/registry-auth
     networks: [gust_internal]
+    mem_limit: ${GUST_WORKER_MEMORY:-1g}
+    # The worker touches this file every 30 s (apps/worker/src/retention.ts).
+    healthcheck:
+      test: [CMD-SHELL, "find /tmp/gust-worker.alive -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
 
 networks:
   gust_edge:
@@ -251,8 +357,21 @@ networks:
     name: gust_internal
   gust_control:
     name: gust_control
+    internal: true
+    # Fixed, so the Traefik API router can allow exactly this subnet.
+    ipam:
+      config: [{ subnet: "${GUST_CONTROL_SUBNET:-10.250.250.0/24}" }]
+  gust_docker:
+    name: gust_docker
+    internal: true
   gust_data:
     name: gust_data
+  gust_auth:
+    name: gust_auth
+    internal: true
+    # Fixed, so Authentik trusts forwarded headers from this subnet only (Traefik).
+    ipam:
+      config: [{ subnet: "${GUST_AUTH_SUBNET:-10.250.251.0/24}" }]
 
 volumes:
   postgres:

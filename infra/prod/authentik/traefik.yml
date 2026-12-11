@@ -1,0 +1,13 @@
+# Route for Authentik. `gust authentik install` writes this file into
+# /opt/gust/traefik/dynamic/authentik.yml with AUTHENTIK_DOMAIN filled in.
+http:
+  routers:
+    authentik:
+      rule: Host(`__AUTHENTIK_DOMAIN__`)
+      entryPoints: [websecure]
+      service: authentik
+      tls: { certResolver: le }
+  services:
+    authentik:
+      loadBalancer:
+        servers: [{ url: http://authentik:9000 }]

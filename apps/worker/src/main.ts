@@ -20,6 +20,7 @@ import { runPreviewRemove } from './preview-remove';
 import { failCrashed, failInterrupted, reconcile } from './reconcile';
 import { logRegistryError, reconcileRegistry } from './registry';
 import { runRegistryJob } from './registry-job';
+import { startHousekeeping } from './retention';
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
 
@@ -116,6 +117,9 @@ setInterval(prSyncTick, Number(process.env.PR_SYNC_EVERY_S ?? 120) * 1000);
 const domainTick = () => checkDomains(log).catch((e) => log(`domain check failed: ${(e as Error).message}`));
 setTimeout(domainTick, 5000);
 setInterval(domainTick, Number(process.env.DOMAIN_CHECK_EVERY_S ?? 30) * 1000);
+
+// Nightly retention of old rows, and the heartbeat the container health check reads.
+await startHousekeeping(boss, log);
 
 log('gust worker started');
 

@@ -1,0 +1,84 @@
+# Authentik beside Gust, in /opt/authentik with its own .env and Postgres.
+# Installed and run with `gust authentik` (install, status, update, logs,
+# backup); see docs/install.md. Traefik in the Gust stack routes
+# AUTHENTIK_DOMAIN to the server over gust_auth (traefik/dynamic/authentik.yml).
+# No Docker socket: outposts are not managed from here, the embedded one is enough.
+name: authentik
+
+x-logging: &logging
+  logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+x-authentik: &authentik
+  # AUTHENTIK_TAG pins the version. When moving an existing Authentik here, set
+  # it to the version the old server runs, restore, then `gust authentik update`.
+  image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.8.7}
+  restart: unless-stopped
+  shm_size: 512mb
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: postgresql
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${PG_PASS:?set PG_PASS in /opt/authentik/.env}
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in /opt/authentik/.env}
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "false"
+    # Only Traefik sits in front, on gust_auth.
+    AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: ${GUST_AUTH_SUBNET:-10.250.251.0/24}
+    AUTHENTIK_EMAIL__HOST: ${AUTHENTIK_EMAIL__HOST:-}
+    AUTHENTIK_EMAIL__PORT: ${AUTHENTIK_EMAIL__PORT:-587}
+    AUTHENTIK_EMAIL__USERNAME: ${AUTHENTIK_EMAIL__USERNAME:-}
+    AUTHENTIK_EMAIL__PASSWORD: ${AUTHENTIK_EMAIL__PASSWORD:-}
+    AUTHENTIK_EMAIL__USE_TLS: ${AUTHENTIK_EMAIL__USE_TLS:-true}
+    AUTHENTIK_EMAIL__FROM: ${AUTHENTIK_EMAIL__FROM:-}
+  volumes:
+    # media, blueprints and the rest of Authentik's files; part of `gust authentik backup`.
+    - ./data:/data
+    - ./custom-templates:/templates
+  depends_on:
+    postgresql: { condition: service_healthy }
+  <<: *logging
+
+services:
+  postgresql:
+    image: postgres:16.16-alpine3.23
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${PG_PASS:?set PG_PASS in /opt/authentik/.env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [default]
+    mem_limit: ${AUTHENTIK_POSTGRES_MEMORY:-1g}
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -d authentik -U authentik]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    <<: *logging
+
+  server:
+    <<: *authentik
+    command: server
+    networks:
+      default:
+      gust_auth: { aliases: [authentik] }
+    mem_limit: ${AUTHENTIK_SERVER_MEMORY:-1536m}
+    # The image's own health check (ak healthcheck) applies.
+
+  worker:
+    <<: *authentik
+    command: worker
+    networks: [default]
+    mem_limit: ${AUTHENTIK_WORKER_MEMORY:-1g}
+
+networks:
+  default:
+    name: authentik
+  # Created by the Gust stack (/opt/gust/compose.yml); Traefik is the only other member.
+  gust_auth:
+    external: true
+
+volumes:
+  database:
