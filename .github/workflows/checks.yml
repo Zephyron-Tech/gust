@@ -1,0 +1,107 @@
+name: Checks
+
+# Checks next to CI's tests: the image starts and serves the sign-in page,
+# the shell scripts pass shellcheck, the migrations match the schema, and no
+# production dependency has a known high or critical advisory.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    name: Image smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: gust:smoke
+          cache-from: type=gha
+      - name: Start Postgres, migrate, start web
+        run: |
+          docker network create smoke
+          docker run -d --name postgres --network smoke \
+            -e POSTGRES_USER=gust -e POSTGRES_PASSWORD=gust -e POSTGRES_DB=gust \
+            --health-cmd "pg_isready -U gust" --health-interval 2s postgres:17-alpine
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' postgres)" = healthy ] && break
+            sleep 1
+          done
+          env_file="$RUNNER_TEMP/smoke.env"
+          {
+            echo "DATABASE_URL=postgres://gust:gust@postgres:5432/gust"
+            echo "GUST_MASTER_KEY=$(openssl rand -base64 32)"
+            echo "BETTER_AUTH_SECRET=$(openssl rand -base64 32)"
+            echo "BETTER_AUTH_URL=http://localhost:3100"
+            echo "ENGINE_URL=http://engine:4100"
+            echo "ENGINE_TOKEN=smoke"
+            echo "GUST_DOMAIN=gust.invalid"
+          } > "$env_file"
+          docker run --rm --network smoke --env-file "$env_file" gust:smoke migrate
+          docker run -d --name web --network smoke --env-file "$env_file" -p 127.0.0.1:3100:3100 gust:smoke web
+      - name: /login answers 200
+        run: |
+          for _ in $(seq 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/login || true)"
+            [ "$code" = 200 ] && exit 0
+            sleep 1
+          done
+          echo "/login answered ${code:-nothing}"
+          exit 1
+      - name: Container logs
+        if: always()
+        run: docker logs web 2>&1 | tail -n 200 || true
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck --severity=warning infra/prod/install.sh infra/prod/gust .github/actions/deploy/*.sh
+
+  migrations:
+    name: Migrations match the schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: drizzle-kit check
+        working-directory: packages/db
+        run: pnpm exec drizzle-kit check
+      - name: No schema change without a migration
+        working-directory: packages/db
+        run: |
+          pnpm exec drizzle-kit generate --name drift-check
+          if [ -n "$(git status --porcelain drizzle)" ]; then
+            git status --porcelain drizzle
+            echo "src/schema.ts has changes with no migration: run pnpm db:generate and commit the result."
+            exit 1
+          fi
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: pnpm audit (production, high and above)
+        run: pnpm audit --prod --audit-level high

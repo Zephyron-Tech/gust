@@ -1,9 +1,12 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "tasks": {
-    "build": { "dependsOn": ["^build"], "outputs": [".next/**", "!.next/cache/**", "dist/**"] },
+    "build": { "dependsOn": ["^build"], "outputs": [".next/**", "!.next/cache/**", "dist/**"], "passThroughEnv": ["BETTER_AUTH_SECRET"] },
     "dev": { "cache": false, "persistent": true },
     "typecheck": { "dependsOn": ["^typecheck"] },
-    "test": { "dependsOn": ["^build"], "env": ["GUST_MASTER_KEY", "DATABASE_URL", "GUST_WORKER_TESTS"] }
+    "test": {
+      "dependsOn": ["^build"],
+      "env": ["GUST_MASTER_KEY", "DATABASE_URL", "GUST_WORKER_TESTS", "GUST_TEST_DB_REQUIRED", "GUST_TEST_DATABASE_URL", "CI"]
+    }
   }
 }
