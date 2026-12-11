@@ -1,0 +1,30 @@
+# Weekly update pull requests. Minor and patch updates come grouped, one pull
+# request per ecosystem; majors come one by one, as they need reading.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/deploy]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch, major]
+
+  - package-ecosystem: docker
+    directories: [/, /infra/demo-app]
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker-compose
+    directories: [/infra, /infra/prod]
+    schedule:
+      interval: weekly

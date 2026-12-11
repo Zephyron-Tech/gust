@@ -16,7 +16,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The web tests of project databases use a real database, migrated and seeded below.
+    # DB-backed tests (web and worker) use a real database, migrated and seeded below.
+    # A worker runs next to them for the tests that wait on it (GUST_WORKER_TESTS).
     services:
       postgres:
         image: postgres:17-alpine
@@ -32,6 +33,12 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://gust:gust@127.0.0.1:5434/gust
+      # An unreachable test database fails the tests instead of skipping them.
+      GUST_TEST_DB_REQUIRED: "1"
+      GUST_WORKER_TESTS: "1"
+      # Build and tests only; production gets its own from install.sh.
+      BETTER_AUTH_SECRET: ci-only-not-a-real-secret-0123456789
+      ENGINE_TOKEN: ci-engine-token
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -44,9 +51,25 @@ jobs:
         run: echo "GUST_MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
       - name: Migrate and seed the test database
         run: pnpm --filter @gust/db db:migrate && pnpm --filter @gust/db db:seed
+      - name: Postgres 17 client tools for the worker's backups
+        run: |
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+      - name: Start a worker for the tests that wait on it
+        working-directory: apps/worker
+        env:
+          PG_DUMP: /usr/lib/postgresql/17/bin/pg_dump
+          PG_RESTORE: /usr/lib/postgresql/17/bin/pg_restore
+          BACKUP_DIR: ${{ runner.temp }}/backups
+          ENGINE_URL: http://127.0.0.1:9
+        run: nohup pnpm start > "$RUNNER_TEMP/worker.log" 2>&1 &
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Worker log
+        if: failure()
+        run: cat "$RUNNER_TEMP/worker.log" || true
       - run: node --test .github/actions/deploy/dockerfile.test.mjs
       - run: pnpm build
 

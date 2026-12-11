@@ -1,0 +1,53 @@
+name: E2E
+
+# Playwright against the dev stack, started here. Manual only: it is slow and
+# needs the whole stack.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgres://gust:gust@127.0.0.1:5434/gust
+      BETTER_AUTH_SECRET: ci-e2e-only-not-a-real-secret-0123456789
+      BETTER_AUTH_URL: http://localhost:3100
+      ENGINE_URL: http://127.0.0.1:4100
+      ENGINE_TOKEN: dev-engine-token-change-me
+      BREAK_GLASS_EMAIL: e2e@gust.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Throwaway secrets
+        run: |
+          echo "GUST_MASTER_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          echo "BREAK_GLASS_PASSWORD=$pw" >> "$GITHUB_ENV"
+      - name: Dev stack
+        run: docker compose -f infra/compose.dev.yml up -d --wait postgres
+      - run: pnpm db:migrate && pnpm db:seed
+      - run: pnpm --filter @gust/web auth:break-glass
+      - run: pnpm --filter @gust/web build
+      - name: Start web
+        working-directory: apps/web
+        run: |
+          nohup pnpm start > "$RUNNER_TEMP/web.log" 2>&1 &
+          for _ in $(seq 60); do curl -sf -o /dev/null http://localhost:3100/login && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/web.log"; exit 1
+      - run: pnpm --filter @gust/e2e exec playwright install --with-deps chromium
+      - run: pnpm --filter @gust/e2e e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
