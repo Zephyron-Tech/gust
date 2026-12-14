@@ -530,7 +530,7 @@ adopt() {
       if [ -f "$over" ] && ! grep -qF "$ADOPT_MARK" "$over"; then
         echo "$over exists and was not written by Gust. Merge by hand: docs/install.md (existing Traefik)." >&2; exit 1
       fi
-      local cmdjson subnet token
+      local cmdjson subnet token wild=0 wuser wpass email
       cmdjson="$(docker inspect --format '{{json .Config.Cmd}}' "$cid")"
       if [ -f "$over" ]; then
         # Gust's own earlier file: start again from the command the compose file defines.
@@ -544,17 +544,27 @@ adopt() {
         echo "That Traefik already has an HTTP provider or a 'traefik' entrypoint of its own; patch it by hand (docs/install.md)." >&2; exit 1
       fi
       subnet="$(envval GUST_CONTROL_SUBNET || true)"; subnet="${subnet:-10.250.250.0/24}"
+      # Wildcard zones need the DNS-01 resolver "wedos" on this Traefik too (Gust's own one is not running).
+      wuser="$(envval WEDOS_USERNAME || true)"; wpass="$(envval WEDOS_WAPI_PASSWORD || true)"; email="$(envval ACME_EMAIL || true)"
+      if [ -n "$(envval GUST_WILDCARD_ZONES || true)" ] && [ -n "$wuser" ] && [ -n "$wpass" ]; then
+        wild=1
+        if jq -e 'map(select(startswith("--certificatesresolvers.wedos."))) | length > 0' <<<"$cmdjson" >/dev/null; then
+          echo "That Traefik already has a resolver named 'wedos'; patch it by hand (docs/install.md)." >&2; exit 1
+        fi
+      fi
       token="$(envval ENGINE_TOKEN)"
       echo "This recreates the Traefik container in $dir with:"
       echo "  - the engine's HTTP provider (routes for apps deployed through Gust)"
       echo "  - an unpublished API entrypoint on :8080, answering the engine only ($subnet)"
       echo "  - a connection to the gust_control network"
+      [ "$wild" = 1 ] && echo "  - the 'wedos' certificate resolver (DNS-01 wildcard certificates for $(envval GUST_WILDCARD_ZONES)); its API credentials are written into the file (mode 600)"
       echo "Every site behind it is without routing for a few seconds. Undo: gust adopt traefik-rollback"
       if [ "$yes" != 1 ]; then
         [ -t 0 ] || { echo "Not a terminal: run it again with --yes." >&2; exit 1; }
         read -r -p "Continue? Type yes: " a
         [ "$a" = yes ] || { echo "Nothing changed."; exit 0; }
       fi
+      [ "$wild" = 1 ] && [ ! -e "$dir/acme-wedos.json" ] && ( umask 077; : > "$dir/acme-wedos.json" )
       # The new file: the running command plus ours. $ is doubled so compose leaves it alone.
       ( umask 077
         {
@@ -569,6 +579,18 @@ adopt() {
                  "--providers.http.pollinterval=1s",
                  "--providers.http.headers.Authorization=Bearer " + $tok]
             | .[] | "      - " + (gsub("\\$"; "$$") | @json)' <<<"$cmdjson"
+          if [ "$wild" = 1 ]; then
+            jq -nr --arg email "$email" '
+              ["--certificatesresolvers.wedos.acme.email=" + $email,
+               "--certificatesresolvers.wedos.acme.storage=/acme-wedos.json",
+               "--certificatesresolvers.wedos.acme.dnschallenge.provider=wedos"][] | "      - " + @json'
+          fi
+          if [ "$wild" = 1 ]; then
+            echo "    environment:"
+            jq -nr --arg u "$wuser" --arg p "$wpass" '["WEDOS_USERNAME=" + $u, "WEDOS_WAPI_PASSWORD=" + $p][] | "      - " + (gsub("\\$"; "$$") | @json)'
+            echo "    volumes:"
+            echo '      - "./acme-wedos.json:/acme-wedos.json"'
+          fi
           echo "    labels:"
           printf '      - "traefik.http.routers.gust-api.rule=PathPrefix(`/api`) && ClientIP(`%s`)"\n' "$subnet"
           echo '      - "traefik.http.routers.gust-api.entrypoints=traefik"'

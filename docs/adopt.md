@@ -37,7 +37,11 @@ compose file is not edited. The override:
   `:8080` and `--ping`;
 - adds a router that serves `/api` on that entrypoint only to clients on
   `gust_control` (the engine), the same rule Gust's own Traefik uses;
-- joins the Traefik to `gust_control`.
+- joins the Traefik to `gust_control`;
+- when `GUST_WILDCARD_ZONES` and the WEDOS credentials are set, adds the
+  `wedos` DNS-01 resolver (storage `acme-wedos.json` next to the compose file)
+  and the WEDOS API user and password as environment variables of the Traefik.
+  They sit in the override file, mode 600, root only.
 
 It recreates the Traefik container: every site behind it is without routing for
 a few seconds. The command asks first, checks that the engine reaches the API
