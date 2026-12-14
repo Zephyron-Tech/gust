@@ -95,6 +95,17 @@ async function waitHealthy(c: Docker.Container, timeoutS: number, emit: Emit) {
   return false;
 }
 
+/** Whether the image defines a HEALTHCHECK of its own. Any doubt means no, and Gust's probe is used. */
+async function imageHasHealthcheck(image: string): Promise<boolean> {
+  try {
+    const info = await docker.getImage(image).inspect();
+    const test = info.Config?.Healthcheck?.Test;
+    return Array.isArray(test) && test.length > 0 && test[0] !== 'NONE';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The last lines a failed container printed, into the deploy's log. Values of the service's environment
  * are masked first: a crash can print the connection string it was given.
@@ -143,22 +154,27 @@ export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolea
 
   // 2. New container next to the old one
   const previous = await running(spec.project, spec.service, spec.branch);
+  // An image that ships its own HEALTHCHECK knows best how to tell it is up (it may use node, not wget or curl,
+  // and have a start period); Gust's wget/curl probe is for images that have none.
+  const ownHealthcheck = await imageHasHealthcheck(spec.image);
   const container = await docker.createContainer({
     name: `gust-${name}-${spec.deploymentId.replace('_', '')}`,
     Image: spec.image,
     Env: Object.entries({ ...spec.env, PORT: String(spec.port) }).map(([k, v]) => `${k}=${v}`),
     Labels: labels(spec),
-    Healthcheck: {
-      // busybox wget exists in alpine images; Gust documents curl or wget as a requirement.
-      Test: [
-        'CMD-SHELL',
-        `wget -qO- http://127.0.0.1:${spec.port}${spec.healthPath} >/dev/null || curl -fsS http://127.0.0.1:${spec.port}${spec.healthPath} >/dev/null`,
-      ],
-      Interval: 1_000_000_000,
-      Timeout: 2_000_000_000,
-      StartPeriod: 0,
-      Retries: 3,
-    },
+    ...(!ownHealthcheck && {
+      Healthcheck: {
+        // busybox wget exists in alpine images; Gust documents curl or wget as a requirement.
+        Test: [
+          'CMD-SHELL',
+          `wget -qO- http://127.0.0.1:${spec.port}${spec.healthPath} >/dev/null || curl -fsS http://127.0.0.1:${spec.port}${spec.healthPath} >/dev/null`,
+        ],
+        Interval: 1_000_000_000,
+        Timeout: 2_000_000_000,
+        StartPeriod: 0,
+        Retries: 3,
+      },
+    }),
     HostConfig: {
       NetworkMode: EDGE_NETWORK,
       RestartPolicy: { Name: 'unless-stopped' },
