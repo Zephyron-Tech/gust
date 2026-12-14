@@ -95,7 +95,8 @@ export async function runDeploy(id: string) {
       domains,
       cpu: svc.cpu,
       memoryMb: svc.memoryMb,
-      healthTimeout: 30,
+      // Apps migrate and warm up on start (a Next.js app with its API takes a minute); healthy ends the wait early.
+      healthTimeout: 120,
       env,
       ...(branch && { branch }),
       ...(hasDatabase && { dataNetwork: DATA_NETWORK }),

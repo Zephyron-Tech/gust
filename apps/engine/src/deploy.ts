@@ -95,6 +95,33 @@ async function waitHealthy(c: Docker.Container, timeoutS: number, emit: Emit) {
   return false;
 }
 
+/**
+ * The last lines a failed container printed, into the deploy's log. Values of the service's environment
+ * are masked first: a crash can print the connection string it was given.
+ */
+async function emitTail(c: Docker.Container, env: Record<string, string>, emit: Emit) {
+  const raw = (await c.logs({ stdout: true, stderr: true, tail: 25 }).catch(() => null)) as Buffer | null;
+  if (!raw || raw.length === 0) return emit({ phase: 'fail', line: 'The container printed nothing.' });
+  // Docker multiplexes stdout and stderr into frames with an 8-byte header.
+  const lines: string[] = [];
+  for (let i = 0; i + 8 <= raw.length; ) {
+    const size = raw.readUInt32BE(i + 4);
+    lines.push(
+      ...raw
+        .subarray(i + 8, i + 8 + size)
+        .toString('utf8')
+        .split('\n'),
+    );
+    i += 8 + size;
+  }
+  const secrets = Object.values(env).filter((v) => v.length >= 6);
+  for (const line of lines.filter(Boolean).slice(-25)) {
+    let out = line.slice(0, 300);
+    for (const v of secrets) out = out.split(v).join('***');
+    emit({ phase: 'fail', line: `container: ${out}` });
+  }
+}
+
 export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolean; containerId?: string }> {
   const name = serviceName(spec);
   emit({ phase: 'queue', state: 'queued', line: `${spec.deploymentId} for ${spec.project}/${spec.service}` });
@@ -154,6 +181,8 @@ export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolea
   });
 
   const remove = async (why: string) => {
+    // The container is about to go, and with it the only record of why it failed: keep the end of its output.
+    await emitTail(container, spec.env, emit);
     emit({ phase: 'fail', state: 'failed', line: `${why} Removing the new container; the previous one keeps serving.` });
     await container.remove({ force: true }).catch(() => {});
     return { ok: false };
