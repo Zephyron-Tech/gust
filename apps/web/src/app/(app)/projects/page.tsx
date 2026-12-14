@@ -5,7 +5,7 @@ import { after } from 'next/server';
 import { ProjectsCollection } from '@/components/ProjectsCollection';
 import { ProjectsToolbar, type StateFilter } from '@/components/ProjectsToolbar';
 import { btn, PageHead, Panel } from '@/components/ui';
-import { getProjects, refreshMissingIcons } from '@/lib/data';
+import { getAdoptedStacks, getProjects, refreshMissingIcons } from '@/lib/data';
 import { NOT_SET } from '@/lib/integrations';
 import { projectStats } from '@/lib/projects-stats';
 
@@ -23,7 +23,12 @@ const FIRST_STEPS: [Icon, string, string][] = [
 const STATE_RANK = { live: 0, stopped: 1, failed: 2 } as const;
 
 export default async function ProjectsPage({ searchParams }: { searchParams: Promise<{ sort?: string; view?: string; state?: string }> }) {
-  const [all, stats, { sort, view: viewParam, state: stateParam }] = await Promise.all([getProjects(), projectStats(), searchParams]);
+  const [all, stats, adopted, { sort, view: viewParam, state: stateParam }] = await Promise.all([
+    getProjects(),
+    projectStats(),
+    getAdoptedStacks().catch(() => []),
+    searchParams,
+  ]);
   // Icons of projects that have none are looked for once the page is sent.
   after(() => refreshMissingIcons().catch(() => undefined));
   const mode = sort === 'name' ? 'name' : sort === 'status' ? 'status' : 'activity';
@@ -120,6 +125,31 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
           services: p.services.map((x) => ({ name: x.name, type: x.type })),
         }))}
       />
+
+      {adopted.length > 0 && (
+        <section className="space-y-3">
+          <h2 className="font-display text-[18px] font-semibold tracking-tight">Other stacks on this server</h2>
+          <Panel className="divide-y divide-line">
+            {adopted.map((s) => (
+              <Link
+                key={s.name}
+                href={`/observed/${encodeURIComponent(s.name)}`}
+                className="flex items-center gap-4 px-6 py-3.5 text-[14.5px] transition-colors duration-150 hover:bg-bg-2"
+              >
+                <span className={`inline-block size-2 rounded-full ${s.broken ? 'bg-err' : s.running === s.total ? 'bg-ok' : 'bg-warn'}`} />
+                <span className="font-medium text-fg">{s.name}</span>
+                <span className="text-fg-3">{s.domain ?? 'no public domain'}</span>
+                <span className="ml-auto text-fg-3 tabular-nums">
+                  {s.running} of {s.total} running
+                </span>
+              </Link>
+            ))}
+          </Panel>
+          <p className="text-[13px] text-fg-3">
+            Gust did not deploy these. It shows them, reads their logs and can start, stop and restart them.
+          </p>
+        </section>
+      )}
     </div>
   );
 }

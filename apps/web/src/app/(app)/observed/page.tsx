@@ -1,6 +1,7 @@
 'use client';
 
 import type { ObservedStack } from '@gust/contracts';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshButton, withMinimumSpin } from '@/components/RefreshButton';
 import { btn, Code, cx, PageHead, Panel, Table, Tag, Td } from '@/components/ui';
@@ -8,7 +9,7 @@ import { authClient } from '@/lib/auth-client';
 import { size } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 
-/** Compose stacks on the host that Gust does not deploy. Gust lists them and restarts them, nothing else. */
+/** Compose stacks on the host that Gust does not deploy. Gust lists them and can start, stop and restart them, nothing else. */
 export default function ObservedPage() {
   const { notify } = useToast();
   const { data: session } = authClient.useSession();
@@ -61,7 +62,7 @@ export default function ObservedPage() {
     <div className="view-in space-y-7">
       <PageHead
         title="Observed stacks"
-        sub="Docker Compose projects under /opt/docker. Gust shows them and can restart them, nothing else."
+        sub="Docker Compose projects on this server that Gust did not deploy. Gust shows them, reads their logs and can start, stop and restart them, nothing else."
         actions={<RefreshButton onClick={() => void refresh()} loading={refreshing} />}
       />
 
@@ -69,7 +70,7 @@ export default function ObservedPage() {
 
       {stacks && stacks.length === 0 ? (
         <Panel className="px-5 py-6 text-[14.5px] text-fg-3">
-          No Compose stacks under <Code className="text-fg-2">/opt/docker</Code> right now.
+          No Compose stacks in the watched folders right now (<Code className="text-fg-2">OBSERVED_ROOTS</Code>).
         </Panel>
       ) : null}
 
@@ -81,7 +82,9 @@ export default function ObservedPage() {
             return (
               <tr key={s.name}>
                 <Td>
-                  <p className="font-medium text-fg">{s.name}</p>
+                  <Link href={`/observed/${encodeURIComponent(s.name)}`} className="font-medium text-fg hover:text-accent">
+                    {s.name}
+                  </Link>
                   <Code className="text-fg-3">{s.path}</Code>
                 </Td>
                 <Td className="text-fg-2">{s.domain ?? <span className="text-fg-3">no public domain</span>}</Td>

@@ -86,15 +86,38 @@ export const envVar = z.object({
 });
 export type EnvVar = z.infer<typeof envVar>;
 
-/** A container of a Docker Compose stack on the host that Gust does not deploy (Observed page). */
-export const observedContainer = z.object({ name: z.string(), state: z.string(), status: z.string(), memoryMb: z.number().nullable() });
+/** A container of a Docker Compose stack on the host that Gust does not deploy (adopted projects). */
+export const observedContainer = z.object({
+  /** Docker's full container id, for logs. */
+  id: z.string(),
+  /** The Compose service name. */
+  name: z.string(),
+  image: z.string(),
+  state: z.string(),
+  status: z.string(),
+  /** Docker health check result, null when the image has none. */
+  health: z.string().nullable(),
+  restartCount: z.number().int(),
+  memoryMb: z.number().nullable(),
+  /** Ports published on the host, as `host:container`. */
+  published: z.array(z.string()),
+  /** Folders of the host bind-mounted into the container, and named volumes. */
+  binds: z.array(z.string()),
+  volumes: z.array(z.string()),
+  /** Port of its Traefik service label, if it sets one. */
+  port: z.number().int().nullable(),
+  /** What it is, going by its image: a database Gust could back up. */
+  database: z.enum(['postgres', 'mysql', 'redis']).nullable(),
+});
 export type ObservedContainer = z.infer<typeof observedContainer>;
 
-/** A Compose project under the host folder Gust watches. `domain` is the first Host() of its Traefik routers, if any. */
+/** A Compose project under a folder Gust watches. `domain` is the first Host() of its Traefik routers, if any. */
 export const observedStack = z.object({
   name: z.string(),
   path: z.string(),
   domain: z.string().nullable(),
+  /** Every host its Traefik routers answer for. */
+  domains: z.array(z.string()),
   containers: z.array(observedContainer),
 });
 export type ObservedStack = z.infer<typeof observedStack>;

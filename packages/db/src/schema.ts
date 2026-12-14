@@ -339,3 +339,22 @@ export const verification = pgTable('verification', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * A Compose stack on the host that Gust did not deploy, as the engine last listed it (docs/adopt.md).
+ * Docker is the source of truth; the worker refreshes these rows every minute so pages and alerts
+ * read the database like everything else. Nothing here is deployed, redeployed or reconciled.
+ */
+export const adoptedStacks = pgTable('adopted_stacks', {
+  /** The Compose project name. */
+  name: text('name').primaryKey(),
+  path: text('path').notNull(),
+  domain: text('domain'),
+  domains: text('domains').array().notNull().default(sql`'{}'::text[]`),
+  /** The engine's last list of its containers (ObservedContainer[] from @gust/contracts). */
+  containers: jsonb('containers').notNull().default(sql`'[]'::jsonb`),
+  /** The engine no longer lists it: the stack was removed or moved. */
+  gone: boolean('gone').notNull().default(false),
+  firstSeenAt: createdAt(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -68,6 +68,11 @@ path to the `.pem` on the server). Then it:
 Running it again is safe, and is how Authentik or the GitHub App are added
 later.
 
+## A server that already runs projects
+
+If another Traefik holds ports 80 and 443, the installer goes into adopt mode
+and does not touch Docker's daemon, the firewall or SSH. See `adopt.md`.
+
 ## After the install
 
 ```bash

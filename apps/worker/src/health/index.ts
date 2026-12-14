@@ -2,8 +2,10 @@
 //   every minute     engine, Postgres, Traefik and the disk, with Discord alerts
 //   every 5 minutes  the healthchecks.io heartbeat (dead-man switch)
 //   every 30 minutes the HTTPS certificates of routed hosts
+//   every minute     the stacks on the host that Gust did not deploy (adopt.ts)
 // Crash loops and services that stay down are alerted from reconcile.ts, which
 // already looks at every container. See docs/monitoring.md.
+import { syncAdopted } from '../adopt';
 import { alerterReady } from './alerter';
 import { alertOnProbe, checkCertificates, checkDisk, type Probe, probe } from './checks';
 import { sendHeartbeat } from './heartbeat';
@@ -42,6 +44,9 @@ export function startMonitoring(log: Log): void {
     await alerterReady();
     await checkCertificates(log);
   });
+  const adopted = guard('adopted stacks', () => syncAdopted(log));
+  setTimeout(adopted, 20_000);
+  setInterval(adopted, seconds('ADOPT_SYNC_EVERY_S', 60));
   setTimeout(health, 10_000);
   setInterval(health, seconds('HEALTH_CHECK_EVERY_S', 60));
   // The first ping after the first probe, so a fresh start reports at once.

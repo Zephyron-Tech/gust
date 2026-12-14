@@ -4,6 +4,11 @@
 #   sudo bash install.sh              install, or bring an existing install in line
 #   sudo bash install.sh --dry-run    print the plan; change nothing
 #
+# Beside a Traefik that already holds ports 80 and 443 ("adopt mode", found
+# automatically), Gust does not start its own: it joins that Traefik, leaves
+# Docker's daemon, the firewall, sysctl and SSH alone, and lists the other
+# Compose stacks on the host (docs/adopt.md).
+#
 # Options:
 #   --dry-run            checks and the plan only
 #   --harden-ssh         keys only and no root password over SSH, plus fail2ban.
@@ -39,7 +44,7 @@ for arg in "$@"; do
     --harden-ssh) HARDEN_SSH=1 ;;
     --authentik) AUTHENTIK_DOMAIN="${AUTHENTIK_DOMAIN:-auth.zephyron.tech}" ;;
     --authentik=*) AUTHENTIK_DOMAIN="${arg#--authentik=}" ;;
-    -h | --help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (see --help)" >&2; exit 64 ;;
   esac
 done
@@ -110,17 +115,69 @@ if [ "$SKIP_SYSTEM" != 1 ]; then
   arch="$(uname -m)"
   [ "$arch" = x86_64 ] || warn "This is $arch; the Gust image is built for x86-64 (linux/amd64) only."
   echo "  $PRETTY_NAME, $arch, $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.1f", $2/1048576}' /proc/meminfo) GB RAM, $(df -BG --output=avail / | tail -n1 | tr -d ' ') free on /"
+fi
+
+# ── Another Traefik on this host? (adopt mode) ───────────────────────────────
+# Read-only. Found: a container that is not Gust's and publishes port 443.
+ADOPT=0; EDGE_EMAIL=""; EDGE_NET=""; EDGE_RESOLVER=""; EDGE_ENTRYPOINT=""; TRAEFIK_DIR=""; TRAEFIK_SVC=""
+OBSERVED_DEFAULT="/opt/docker"
+detect_adopt() {
+  command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || return 0
+  local id project cmd nets
+  id="$(docker ps -q --filter publish=443 | while read -r c; do
+    [ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$c")" = gust ] || { echo "$c"; break; }
+  done)"
+  [ -n "$id" ] || return 0
+  project="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$id")"
+  cmd="$(docker inspect --format '{{range .Config.Cmd}}{{println .}}{{end}}' "$id")"
+  if ! grep -q '^--providers.docker' <<<"$cmd"; then
+    die "Port 443 is held by $(docker inspect --format '{{.Name}}' "$id" | tr -d /), which is not a Traefik with the Docker provider set by command-line flags. Gust cannot sit beside it automatically (docs/adopt.md)."
+  fi
+  TRAEFIK_DIR="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id")"
+  TRAEFIK_SVC="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$id")"
+  [ -n "$TRAEFIK_DIR" ] && [ -n "$TRAEFIK_SVC" ] || die "The Traefik container ($project) was not started by Docker Compose; adopt mode needs its compose directory."
+  EDGE_RESOLVER="$(sed -n 's/^--certificatesresolvers\.\([^.]*\)\.acme.*/\1/p' <<<"$cmd" | head -n1)"
+  EDGE_ENTRYPOINT="$(sed -n 's/^--entrypoints\.\([^.]*\)\.address=:443$/\1/p' <<<"$cmd" | head -n1)"
+  nets="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$id" | grep -v '^bridge$' | grep . || true)"
+  if [ "$(grep -c . <<<"$nets")" -eq 1 ]; then EDGE_NET="$nets"
+  else EDGE_NET="${GUST_EDGE_NETWORK:-$(existing GUST_EDGE_NETWORK)}"; fi
+  [ -n "$EDGE_NET" ] || die "That Traefik is on several networks ($(tr '\n' ' ' <<<"$nets")). Run again with GUST_EDGE_NETWORK=<the one apps join>."
+  [ -n "$EDGE_RESOLVER" ] || die "No certificate resolver found in that Traefik's flags."
+  EDGE_ENTRYPOINT="${EDGE_ENTRYPOINT:-websecure}"
+  EDGE_EMAIL="$(sed -n 's/^--certificatesresolvers\.[^.]*\.acme\.email=//p' <<<"$cmd" | head -n1)"
+  ADOPT=1
+  # Every folder with a Compose project, so Gust can list those stacks: /opt/docker when it is there, plus any other.
+  OBSERVED_DEFAULT="$({ echo /opt/docker
+    docker ps -aq | xargs -r docker inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' \
+      | grep . | grep -v '^/opt/docker/' | grep -v "^$GUST_DIR\$" | sort -u; } | paste -sd, -)"
+}
+if [ "$SKIP_SYSTEM" != 1 ] || [ -n "${GUST_ADOPT_CHECK:-}" ]; then detect_adopt; fi
+if [ "$ADOPT" != 1 ] && [ "$SKIP_SYSTEM" != 1 ]; then
   for p in 80 443; do
     if command -v ss >/dev/null && [ -n "$(ss -Hltn "sport = :$p")" ] && [[ "$(docker ps --format '{{.Names}}' 2>/dev/null || true)" != *gust-traefik* ]]; then
       warn "  Port $p is in use by something other than Gust's Traefik."
     fi
   done
 fi
+if [ "$ADOPT" = 1 ]; then
+  say "Another Traefik holds ports 80 and 443: adopt mode"
+  cat <<EOF
+  Traefik:       $TRAEFIK_SVC in $TRAEFIK_DIR (network $EDGE_NET, resolver $EDGE_RESOLVER, entrypoint $EDGE_ENTRYPOINT)
+  Gust adds:     its web UI and registry as labels on that Traefik; apps deployed through Gust join $EDGE_NET
+  Left alone:    Docker's daemon.json and daemon (no restart), the firewall, sysctl, SSH (unless --harden-ssh)
+  Stacks to list: $OBSERVED_DEFAULT
+  Published ports now: $(docker ps --format '{{.Ports}}' | grep -o '0\.0\.0\.0:[0-9]*->' | sed 's/0.0.0.0://; s/->//' | sort -un | tr '\n' ' ')(not touched)
+EOF
+  if [ -n "$AUTHENTIK_DOMAIN" ]; then warn "  --authentik is ignored here: Authentik is already on this host?"; AUTHENTIK_DOMAIN=""; fi
+fi
 
 # ── Answers ─────────────────────────────────────────────────────────────────
 ask GUST_DOMAIN "Gust domain" "$(existing GUST_DOMAIN | grep . || echo gust.zephyron.tech)"
 ask REGISTRY_DOMAIN "Registry domain" "$(existing REGISTRY_DOMAIN | grep . || echo "registry.$GUST_DOMAIN")"
-ask ACME_EMAIL "E-mail for Let's Encrypt" "$(existing ACME_EMAIL)"
+if [ "$ADOPT" = 1 ]; then
+  ask OBSERVED_ROOTS "Folders with other Compose stacks that Gust may list, restart and read logs of (comma-separated)" "$(existing OBSERVED_ROOTS | grep . || echo "$OBSERVED_DEFAULT")"
+fi
+ask ACME_EMAIL "E-mail for Let's Encrypt" "$(existing ACME_EMAIL | grep . || echo "$EDGE_EMAIL")"
 [ -n "$ACME_EMAIL" ] || dry || die "An e-mail for Let's Encrypt is required."
 ask GUST_TEMP_DOMAIN "Temporary domain for a project's main branch (<slug>.<domain>, empty: none)" "$(existing GUST_TEMP_DOMAIN)"
 ask GUST_WILDCARD_ZONES "Zones with a wildcard DNS record, comma-separated (empty: per-host certificates only)" "$(existing GUST_WILDCARD_ZONES)"
@@ -217,6 +274,7 @@ step_swap() {
     run swapon /swapfile
     grep -q '^/swapfile ' /etc/fstab || { dry && echo "    would add /swapfile to /etc/fstab" || echo '/swapfile none swap sw 0 0' >> /etc/fstab; }
   fi
+  if [ "$ADOPT" = 1 ]; then echo "  swappiness left as it is (other projects run here)"; return; fi
   if put /etc/sysctl.d/90-gust.conf 644 <<'EOF'; then run sysctl -q -p /etc/sysctl.d/90-gust.conf; fi
 # Gust: use swap only under real memory pressure.
 vm.swappiness=10
@@ -225,6 +283,11 @@ EOF
 
 step_docker() {
   say "Docker (Docker's apt repository)"
+  if [ "$ADOPT" = 1 ]; then
+    echo "  $(docker --version); daemon.json and the daemon are left alone (a restart would stop every container here)"
+    docker compose version >/dev/null 2>&1 || run apt-get install -yq docker-compose-plugin
+    return
+  fi
   if ! command -v docker >/dev/null; then
     run install -m 0755 -d /etc/apt/keyrings
     run curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
@@ -251,6 +314,11 @@ EOF
 
 step_firewall() {
   local ports p
+  if [ "$ADOPT" = 1 ]; then
+    say "Firewall"
+    echo "  left as it is: Gust's DOCKER-USER rule would close ports other projects here publish"
+    return
+  fi
   ports="$(ssh_ports)"
   say "Firewall: SSH ($ports), HTTP and HTTPS only"
   for p in $ports; do run ufw allow "$p/tcp" >/dev/null; done
@@ -377,6 +445,39 @@ env_set GUST_TEMP_DOMAIN "$GUST_TEMP_DOMAIN"
 env_set GUST_WILDCARD_ZONES "$GUST_WILDCARD_ZONES"
 env_set WEDOS_USERNAME "$WEDOS_USERNAME"
 env_set WEDOS_WAPI_PASSWORD "$WEDOS_WAPI_PASSWORD"
+if [ "$ADOPT" = 1 ]; then
+  # Beside the Traefik that was here first (compose.adopt.yml).
+  env_set GUST_ADOPT 1
+  env_set COMPOSE_FILE compose.yml:compose.adopt.yml
+  env_set GUST_EDGE_NETWORK "$EDGE_NET"
+  env_set GUST_TLS_RESOLVER "$EDGE_RESOLVER"
+  env_set GUST_ENTRYPOINT "$EDGE_ENTRYPOINT"
+  env_set GUST_ADOPT_TRAEFIK_DIR "$TRAEFIK_DIR"
+  env_set GUST_ADOPT_TRAEFIK_SERVICE "$TRAEFIK_SVC"
+  env_set OBSERVED_ROOTS "$OBSERVED_ROOTS"
+fi
+# Machines under 6 GB RAM get small limits. Set once; edit .env to change them.
+if [ -z "$(existing GUST_PROFILE)" ]; then
+  MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || true)"
+  if [ -n "${GUST_PROFILE:-}" ]; then GUST_PROFILE_NEW="$GUST_PROFILE"
+  elif [ -n "$MEM_KB" ] && [ "$MEM_KB" -lt 6291456 ]; then GUST_PROFILE_NEW=small
+  else GUST_PROFILE_NEW=standard; fi
+  env_set GUST_PROFILE "$GUST_PROFILE_NEW"
+  if [ "$GUST_PROFILE_NEW" = small ]; then
+    env_set PG_SHARED_BUFFERS 128MB
+    env_set PG_EFFECTIVE_CACHE_SIZE 512MB
+    env_set PG_MAX_CONNECTIONS 50
+    env_set PG_WORK_MEM 4MB
+    env_set PG_MAINTENANCE_WORK_MEM 64MB
+    env_set GUST_POSTGRES_MEMORY 384m
+    env_set GUST_REDIS_MEMORY 128m
+    env_set GUST_ZOT_MEMORY 256m
+    env_set GUST_ENGINE_MEMORY 192m
+    env_set GUST_WEB_MEMORY 384m
+    env_set GUST_WORKER_MEMORY 256m
+    env_set GUST_NODE_OPTIONS --max-old-space-size=192
+  fi
+fi
 env_secret POSTGRES_PASSWORD "$(randpw 32)"
 env_secret BETTER_AUTH_SECRET "$(rand 32)"
 env_secret GUST_MASTER_KEY "$(rand 32)"
@@ -409,7 +510,7 @@ else
   cid="$(docker create "$GUST_IMAGE")"
   mkdir -p "$GUST_DIR/traefik/dynamic" "$GUST_DIR/backups" "$GUST_DIR/state" "$GUST_DIR/requests"
   # The image runs as node (uid 1000): the worker writes dumps, web writes update requests.
-  chown 1000:1000 "$GUST_DIR/backups" "$GUST_DIR/requests"
+  chown 1000:1000 "$GUST_DIR/backups" "$GUST_DIR/requests" || [ "$SKIP_SYSTEM" = 1 ]
   docker cp "$cid:/gust/infra/prod/gust" "$GUST_DIR/gust"
   docker rm "$cid" >/dev/null
   chmod +x "$GUST_DIR/gust"
@@ -425,7 +526,7 @@ else
   "$GUST_DIR/gust" up --wait || die "Gust did not become healthy. See: gust status, gust logs web"
   # The web container writes update requests into this folder as the user the image runs as.
   uid="$(cd "$GUST_DIR" && docker compose exec -T web id -u 2>/dev/null | tr -d '\r' || true)"
-  if [ -n "$uid" ]; then chown "$uid" "$GUST_DIR/requests"; chmod 775 "$GUST_DIR/requests"; fi
+  if [ -n "$uid" ]; then { chown "$uid" "$GUST_DIR/requests" || [ "$SKIP_SYSTEM" = 1 ]; }; chmod 775 "$GUST_DIR/requests"; fi
   "$GUST_DIR/gust" break-glass
 fi
 
@@ -538,6 +639,16 @@ UNIT
   fi
 fi
 
+if [ "$ADOPT" = 1 ]; then
+  say "Routes for apps deployed through Gust"
+  if dry; then echo "    would offer: gust adopt traefik (the engine's HTTP provider for $TRAEFIK_SVC in $TRAEFIK_DIR; a few seconds without routing for every site there)"
+  elif [ -t 0 ]; then
+    "$GUST_DIR/gust" adopt traefik || warn "Not changed. Gust's UI works; apps deployed through Gust need: gust adopt traefik"
+  else
+    echo "  Not a terminal. Gust's UI works already; for apps deployed through Gust run: sudo gust adopt traefik"
+  fi
+fi
+
 if [ -n "$AUTHENTIK_DOMAIN" ]; then
   say "Authentik on $AUTHENTIK_DOMAIN"
   if [ -f /opt/authentik/.env ]; then echo "  already installed; update it with: gust authentik update"
@@ -547,6 +658,9 @@ fi
 if dry; then say "Dry run complete. Nothing was changed."; exit 0; fi
 
 say "Gust is running"
+ADOPT_NOTE=""
+if [ "$ADOPT" = 1 ]; then ADOPT_NOTE="Beside $TRAEFIK_SVC (adopt mode): the other stacks are listed under Observed in the UI. Undo the Traefik patch: gust adopt traefik-rollback.
+"; fi
 cat <<EOF
   UI:           https://$GUST_DOMAIN
   Break-glass:  $BREAK_GLASS_EMAIL, password in $ENV_FILE (BREAK_GLASS_PASSWORD)
@@ -557,6 +671,6 @@ Next:
      (Gust creates the project's registry account and sets its GitHub secrets.)
   2. Add the repository to the Zephyron Gust GitHub App installation and its deploy workflow (docs/github.md).
 
-Backups run every night at 03:15 into $GUST_DIR/backups. Updates: Settings in the web UI, or gust update
+${ADOPT_NOTE}Backups run every night at 03:15 into $GUST_DIR/backups. Updates: Settings in the web UI, or gust update
 (rolls back by itself when the new version does not come up healthy).
 EOF

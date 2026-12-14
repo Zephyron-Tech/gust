@@ -15,6 +15,8 @@
 #   gust backup [nightly|offsite-init|offsite-test|snapshots|install-timer]
 #                               backups and the off-site copy (lib/backup.sh)
 #   gust restore <file>         restore a quick dump of the Gust database (asks first)
+#   gust adopt [status|traefik|traefik-rollback]
+#                               Gust beside a Traefik that was already on the server
 #   gust restore-server [snap]  fresh server: everything back from the off-site copy
 set -euo pipefail
 
@@ -96,6 +98,7 @@ sync_files() {
   cid="$(docker create "$img")"
   mkdir -p traefik/dynamic lib authentik
   docker cp "$cid:/gust/infra/prod/compose.yml" compose.yml
+  docker cp "$cid:/gust/infra/prod/compose.adopt.yml" compose.adopt.yml 2>/dev/null || true
   docker cp "$cid:/gust/infra/prod/traefik/dynamic/gust.yml" traefik/dynamic/gust.yml
   rm -f traefik/dynamic.yml
   docker cp "$cid:/gust/infra/prod/lib/." lib/ 2>/dev/null || true
@@ -107,6 +110,8 @@ sync_files() {
 }
 
 SERVICES="traefik socket-proxy postgres redis zot engine web worker"
+# Beside an existing Traefik (adopt mode) Gust runs none of its own.
+if [ "$(envval GUST_ADOPT || true)" = 1 ]; then SERVICES="${SERVICES#traefik }"; fi
 
 # Waits until every long-running service reports healthy. Fails on timeout.
 wait_healthy() {
@@ -476,6 +481,143 @@ requests_run() {
 cmd="${1:-help}"
 [ $# -gt 0 ] && shift
 
+# ── Adopt mode: Gust beside a Traefik that was already on the server ───────
+# install.sh turns it on (GUST_ADOPT=1 in .env) when another Traefik holds
+# ports 80 and 443. That Traefik keeps serving every site it served; it only
+# gains Gust's routes. `gust adopt traefik` adds the engine's HTTP provider to
+# it through a compose override file next to its own compose file, so its
+# compose file is never edited and undoing it is deleting that file.
+adopt_mode() { [ "$(envval GUST_ADOPT || true)" = 1 ]; }
+
+ADOPT_MARK="# Written by Gust (gust adopt traefik)."
+
+# The compose override file name that goes with the existing compose file.
+adopt_override_file() { # adopt_override_file <dir>
+  local d="$1" f
+  for f in docker-compose.yml docker-compose.yaml; do [ -f "$d/$f" ] && { echo "$d/docker-compose.override.yml"; return; }; done
+  for f in compose.yml compose.yaml; do [ -f "$d/$f" ] && { echo "$d/compose.override.yml"; return; }; done
+  return 1
+}
+
+adopt_traefik_id() { # the running container of the existing Traefik
+  docker ps -q --filter "label=com.docker.compose.project.working_dir=$1" --filter "label=com.docker.compose.service=$2" | head -n1
+}
+
+adopt() {
+  local sub="${1:-status}"
+  [ $# -gt 0 ] && shift
+  adopt_mode || { echo "This server is not in adopt mode (GUST_ADOPT is not set in .env)." >&2; exit 1; }
+  local dir svc over cid
+  dir="$(envval GUST_ADOPT_TRAEFIK_DIR || true)"
+  svc="$(envval GUST_ADOPT_TRAEFIK_SERVICE || true)"
+  [ -n "$dir" ] && [ -n "$svc" ] || { echo "GUST_ADOPT_TRAEFIK_DIR and GUST_ADOPT_TRAEFIK_SERVICE are not set in .env." >&2; exit 1; }
+  over="$(adopt_override_file "$dir")" || { echo "No compose file in $dir." >&2; exit 1; }
+  case "$sub" in
+    status)
+      cid="$(adopt_traefik_id "$dir" "$svc")"
+      echo "Existing Traefik: $dir (service $svc), $([ -n "$cid" ] && echo running || echo not running)"
+      if [ -f "$over" ] && grep -qF "$ADOPT_MARK" "$over"; then echo "Gust's HTTP provider: on ($over)"
+      else echo "Gust's HTTP provider: off. Apps deployed through Gust are not routed until: gust adopt traefik"; fi
+      ;;
+    traefik)
+      # gust adopt traefik [--yes]: adds the engine's HTTP provider and API entrypoint to the
+      # existing Traefik and recreates its container: a few seconds without routing for every site.
+      local yes=0 a
+      for a in "$@"; do [ "$a" = --yes ] && yes=1; done
+      command -v jq >/dev/null || { echo "jq is needed (apt-get install jq)." >&2; exit 1; }
+      cid="$(adopt_traefik_id "$dir" "$svc")"
+      [ -n "$cid" ] || { echo "The Traefik in $dir is not running." >&2; exit 1; }
+      if [ -f "$over" ] && ! grep -qF "$ADOPT_MARK" "$over"; then
+        echo "$over exists and was not written by Gust. Merge by hand: docs/install.md (existing Traefik)." >&2; exit 1
+      fi
+      local cmdjson subnet token
+      cmdjson="$(docker inspect --format '{{json .Config.Cmd}}' "$cid")"
+      if [ -f "$over" ]; then
+        # Gust's own earlier file: start again from the command the compose file defines.
+        cmdjson="$(cd "$dir" && docker compose config --format json 2>/dev/null | jq -c ".services[\"$svc\"].command // empty" || true)"
+        [ -n "$cmdjson" ] || { echo "Cannot read the command of $svc from $dir." >&2; exit 1; }
+        cmdjson="$(jq -c 'map(select(startswith("--providers.http") | not) | select(startswith("--entrypoints.traefik.") | not) | select(. != "--ping=true" and . != "--api=true"))' <<<"$cmdjson")"
+      fi
+      jq -e 'map(select(startswith("--providers.docker"))) | length > 0' <<<"$cmdjson" >/dev/null \
+        || { echo "The Traefik in $dir is not configured through command-line flags with the Docker provider; patch it by hand (docs/install.md)." >&2; exit 1; }
+      if jq -e 'map(select(startswith("--providers.http") or startswith("--entrypoints.traefik."))) | length > 0' <<<"$cmdjson" >/dev/null; then
+        echo "That Traefik already has an HTTP provider or a 'traefik' entrypoint of its own; patch it by hand (docs/install.md)." >&2; exit 1
+      fi
+      subnet="$(envval GUST_CONTROL_SUBNET || true)"; subnet="${subnet:-10.250.250.0/24}"
+      token="$(envval ENGINE_TOKEN)"
+      echo "This recreates the Traefik container in $dir with:"
+      echo "  - the engine's HTTP provider (routes for apps deployed through Gust)"
+      echo "  - an unpublished API entrypoint on :8080, answering the engine only ($subnet)"
+      echo "  - a connection to the gust_control network"
+      echo "Every site behind it is without routing for a few seconds. Undo: gust adopt traefik-rollback"
+      if [ "$yes" != 1 ]; then
+        [ -t 0 ] || { echo "Not a terminal: run it again with --yes." >&2; exit 1; }
+        read -r -p "Continue? Type yes: " a
+        [ "$a" = yes ] || { echo "Nothing changed."; exit 0; }
+      fi
+      # The new file: the running command plus ours. $ is doubled so compose leaves it alone.
+      ( umask 077
+        {
+          echo "$ADOPT_MARK Delete this file and run 'docker compose up -d' here to undo."
+          echo "services:"
+          echo "  $svc:"
+          echo "    command: !override"
+          jq -r --arg tok "$token" '
+            . + ["--entrypoints.traefik.address=:8080", "--api=true", "--ping=true",
+                 "--providers.providersthrottleduration=0s",
+                 "--providers.http.endpoint=http://engine:4100/internal/traefik",
+                 "--providers.http.pollinterval=1s",
+                 "--providers.http.headers.Authorization=Bearer " + $tok]
+            | .[] | "      - " + (gsub("\\$"; "$$") | @json)' <<<"$cmdjson"
+          echo "    labels:"
+          printf '      - "traefik.http.routers.gust-api.rule=PathPrefix(`/api`) && ClientIP(`%s`)"\n' "$subnet"
+          echo '      - "traefik.http.routers.gust-api.entrypoints=traefik"'
+          echo '      - "traefik.http.routers.gust-api.service=api@internal"'
+          echo "    networks: !override"
+          docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$cid" | grep . | sed 's/^/      - /'
+          echo "      - gust_control"
+          echo "networks:"
+          echo "  gust_control:"
+          echo "    name: gust_control"
+          echo "    external: true"
+        } > "$over.new" )
+      (cd "$dir" && cp "$over" "$over.gust-backup" 2>/dev/null || true)
+      mv "$over.new" "$over"
+      if ! (cd "$dir" && docker compose config -q 2>/dev/null); then
+        echo "docker compose rejected the new file; removed it. Nothing changed." >&2
+        rm -f "$over"; [ -f "$over.gust-backup" ] && mv "$over.gust-backup" "$over"; exit 1
+      fi
+      echo "Recreating $svc..."
+      (cd "$dir" && docker compose up -d "$svc") || { adopt traefik-rollback; exit 1; }
+      # The engine must reach the API, and the HTTP provider must be loaded.
+      local i ok=0
+      for i in $(seq 1 30); do
+        if dc exec -T engine wget -qO- "http://$svc:8080/api/providers" >/dev/null 2>&1 \
+          || dc exec -T engine wget -qO- "http://$svc:8080/ping" >/dev/null 2>&1; then ok=1; break; fi
+        sleep 2
+      done
+      if [ "$ok" != 1 ]; then
+        echo "The engine cannot reach the Traefik API; rolling back." >&2
+        adopt traefik-rollback; exit 1
+      fi
+      rm -f "$over.gust-backup"
+      echo "Done. Apps deployed through Gust are routed by $svc now. Undo: gust adopt traefik-rollback"
+      ;;
+    traefik-rollback)
+      if [ -f "$over" ] && grep -qF "$ADOPT_MARK" "$over"; then
+        rm -f "$over"
+        (cd "$dir" && docker compose up -d "$svc")
+        echo "Removed $over; $svc runs as before."
+      else
+        echo "Nothing to undo: $over is not Gust's."
+      fi
+      ;;
+    *)
+      echo "Usage: gust adopt [status|traefik [--yes]|traefik-rollback]" >&2; exit 64
+      ;;
+  esac
+}
+
 case "$cmd" in
   status)
     dc ps
@@ -530,6 +672,9 @@ case "$cmd" in
     ;;
   restore-server)
     . "$GUST_DIR/lib/backup.sh"; restore_server "$@"
+    ;;
+  adopt)
+    adopt "$@"
     ;;
   sync-files)
     sync_files

@@ -1,8 +1,8 @@
 import 'server-only';
 
 // Projects and services as the UI shows them, read from the database.
-import type { Health, Project } from '@gust/contracts';
-import { db, projects, services } from '@gust/db';
+import type { Health, ObservedContainer, Project } from '@gust/contracts';
+import { adoptedStacks, db, projects, services } from '@gust/db';
 import { and, asc, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 import { cache } from 'react';
 
@@ -111,3 +111,27 @@ export async function getServiceRow(project: string, service: string) {
     .where(eq(services.id, `svc_${project}_${service}`));
   return row ?? null;
 }
+
+/** A stack on the server that Gust did not deploy, as the worker last saw it (docs/adopt.md). */
+export type AdoptedStack = {
+  name: string;
+  domain: string | null;
+  running: number;
+  total: number;
+  /** Something is broken: a container keeps restarting, is dead or fails its health check. */
+  broken: boolean;
+};
+
+export const getAdoptedStacks = cache(async (): Promise<AdoptedStack[]> => {
+  const rows = await db.select().from(adoptedStacks).where(eq(adoptedStacks.gone, false)).orderBy(asc(adoptedStacks.name));
+  return rows.map((r) => {
+    const containers = r.containers as ObservedContainer[];
+    return {
+      name: r.name,
+      domain: r.domain,
+      running: containers.filter((c) => c.state === 'running').length,
+      total: containers.length,
+      broken: containers.some((c) => c.state === 'restarting' || c.state === 'dead' || c.health === 'unhealthy'),
+    };
+  });
+});

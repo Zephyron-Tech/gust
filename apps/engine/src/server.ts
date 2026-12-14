@@ -2,14 +2,15 @@
 // call carries the shared ENGINE_TOKEN.
 import { deploySpec, LABEL } from '@gust/contracts';
 import { serve } from '@hono/node-server';
-import { Hono } from 'hono';
+import type Dockerode from 'dockerode';
+import { type Context, Hono } from 'hono';
 import { bearerAuth } from 'hono/bearer-auth';
 import { streamSSE } from 'hono/streaming';
 import { prune, usage } from './cleanup';
 import { deploy } from './deploy';
 import { docker } from './docker';
 import { monitoredContainers, traefikUp } from './monitor';
-import { listObserved, restartObserved, STACK_NAME } from './observed';
+import { actOnObserved, listObserved, observedContainer, STACK_NAME } from './observed';
 import { reloadRegistry } from './registry';
 import { traefikConfig } from './routing';
 import { removeBranch, stopService } from './service-control';
@@ -59,13 +60,15 @@ app.post('/v1/deployments', async (c) => {
 // Compose stacks on the host that Gust only observes (see observed.ts).
 app.get('/v1/observed', async (c) => c.json(await listObserved()));
 
-app.post('/v1/observed/:project/restart', async (c) => {
-  const project = c.req.param('project');
-  if (!STACK_NAME.test(project)) return c.json({ error: 'Not an observed stack' }, 404);
-  const containers = await restartObserved(project);
-  if (!containers) return c.json({ error: 'Not an observed stack' }, 404);
-  return c.json({ ok: true, containers });
-});
+for (const action of ['restart', 'stop', 'start'] as const) {
+  app.post(`/v1/observed/:project/${action}`, async (c) => {
+    const project = c.req.param('project');
+    if (!STACK_NAME.test(project)) return c.json({ error: 'Not an observed stack' }, 404);
+    const containers = await actOnObserved(project, action);
+    if (!containers) return c.json({ error: 'Not an observed stack' }, 404);
+    return c.json({ ok: true, containers });
+  });
+}
 
 // Stops a service by hand: its running containers in the scope (production, previews or all).
 app.post('/v1/services/:project/:service/stop', async (c) => {
@@ -153,6 +156,17 @@ app.delete('/v1/containers/:id', async (c) => {
 app.get('/v1/containers/:id/logs', async (c) => {
   const container = await managed(c.req.param('id'));
   if (!container) return c.json({ error: 'Not a container Gust manages' }, 404);
+  return logStream(c, container);
+});
+
+// The same for a container of an observed stack (observed.ts), never for Gust's own.
+app.get('/v1/observed/containers/:id/logs', async (c) => {
+  const container = await observedContainer(c.req.param('id'));
+  if (!container) return c.json({ error: 'Not a container of an observed stack' }, 404);
+  return logStream(c, container);
+});
+
+function logStream(c: Context, container: Dockerode.Container) {
   const asked = Number(c.req.query('tail') ?? 200);
   const tail = Number.isInteger(asked) ? Math.min(Math.max(asked, 0), 2000) : 200;
   return streamSSE(c, async (stream) => {
@@ -175,7 +189,7 @@ app.get('/v1/containers/:id/logs', async (c) => {
       raw.on('end', () => resolve());
     });
   });
-});
+}
 
 // Docker errors carry request details; the caller gets a short reason, the log the rest.
 app.onError((err, c) => {

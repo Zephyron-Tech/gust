@@ -236,6 +236,7 @@ services:
     <<: *app
     command: [engine]
     environment:
+      NODE_OPTIONS: ${GUST_NODE_OPTIONS:-}
       DOCKER_HOST: tcp://socket-proxy:2375
       TRAEFIK_API: http://traefik:8080
       ENGINE_TOKEN: ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
@@ -265,6 +266,7 @@ services:
     <<: *app
     command: [web]
     environment:
+      NODE_OPTIONS: ${GUST_NODE_OPTIONS:-}
       DATABASE_URL: *db-url
       ENGINE_URL: http://engine:4100
       ENGINE_TOKEN: ${ENGINE_TOKEN:?set ENGINE_TOKEN in .env}
@@ -321,6 +323,7 @@ services:
     <<: *app
     command: [worker]
     environment:
+      NODE_OPTIONS: ${GUST_NODE_OPTIONS:-}
       BACKUP_DIR: /backups
       DATABASE_URL: *db-url
       REDIS_ADMIN_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:6379

@@ -1,0 +1,53 @@
+# Gust beside a Traefik that was already on the server ("adopt mode").
+# install.sh turns it on by writing COMPOSE_FILE=compose.yml:compose.adopt.yml
+# into .env when it finds another Traefik on ports 80 and 443; do not edit it
+# by hand, `gust update` replaces it.
+#
+# What changes against compose.yml:
+#   - Gust's own Traefik does not start. The existing one serves Gust's web UI
+#     and registry through Docker labels, and the apps Gust deploys through the
+#     engine's HTTP provider (`gust adopt traefik` adds it, see docs/install.md).
+#   - web and zot join the existing Traefik's network (GUST_EDGE_NETWORK, for
+#     instance web_proxy), apps Gust deploys land there too.
+#   - web leaves gust_web, so other containers on that network can reach it
+#     without Traefik. Accepted here: the other containers are ours. A clean
+#     server (compose.yml alone) keeps web behind Traefik only.
+services:
+  traefik:
+    profiles: [own-traefik]
+
+  engine:
+    environment:
+      # The existing Traefik's service name on gust_control (the patch joins it there).
+      TRAEFIK_API: http://${GUST_ADOPT_TRAEFIK_SERVICE:-traefik}:8080
+      GUST_EDGE_NETWORK: ${GUST_EDGE_NETWORK:?set GUST_EDGE_NETWORK in .env}
+      GUST_ENTRYPOINT: ${GUST_ENTRYPOINT:-websecure}
+      GUST_TLS_RESOLVER: ${GUST_TLS_RESOLVER:?set GUST_TLS_RESOLVER in .env}
+      # Stacks Gust lists and manages but did not deploy (docs/adopt.md).
+      OBSERVED_ROOTS: ${OBSERVED_ROOTS:-/opt/docker}
+
+  web:
+    networks: !override [gust_internal, edge]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${GUST_EDGE_NETWORK}
+      traefik.http.routers.gust-web.rule: Host(`${GUST_DOMAIN}`)
+      traefik.http.routers.gust-web.entrypoints: ${GUST_ENTRYPOINT:-websecure}
+      traefik.http.routers.gust-web.tls.certresolver: ${GUST_TLS_RESOLVER}
+      traefik.http.services.gust-web.loadbalancer.server.port: "3100"
+
+  zot:
+    networks: !override [gust_internal, edge]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${GUST_EDGE_NETWORK}
+      traefik.http.routers.gust-registry.rule: Host(`${REGISTRY_DOMAIN}`)
+      traefik.http.routers.gust-registry.entrypoints: ${GUST_ENTRYPOINT:-websecure}
+      traefik.http.routers.gust-registry.tls.certresolver: ${GUST_TLS_RESOLVER}
+      traefik.http.services.gust-registry.loadbalancer.server.port: "5000"
+
+networks:
+  # The network the existing Traefik is on. Not created by Gust.
+  edge:
+    name: ${GUST_EDGE_NETWORK:?set GUST_EDGE_NETWORK in .env}
+    external: true

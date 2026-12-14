@@ -51,7 +51,8 @@ an entry. Pages check the session in `(app)/layout.tsx`.
 | `/api/engine/logs/:id`                                                               | GET (log stream)                   | admin                                 |
 | `/api/github/repos`, `/api/github/repos/:owner/:name`                                | GET                                | admin                                 |
 | `/api/observed`                                                                      | GET                                | member                                |
-| `/api/observed/:project/restart`                                                     | POST                               | admin                                 |
+| `/api/observed/:project/:action` (restart, stop, start)                              | POST                               | admin                                 |
+| `/api/observed/containers/:id/logs`                                                  | GET                                | admin                                 |
 | `/api/projects`                                                                      | GET / POST                         | member / admin                        |
 | `/api/projects/:slug`                                                                | PATCH, DELETE                      | admin                                 |
 | `/api/projects/:slug/:service/domains`                                               | GET / POST                         | member / admin                        |
