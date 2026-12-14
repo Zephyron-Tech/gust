@@ -192,7 +192,7 @@ services:
   # Traefik; the Docker daemon on this host pulls from 127.0.0.1:5050 with the
   # read-only "gust" account.
   zot:
-    image: ghcr.io/project-zot/zot:v2.1.23
+    image: ghcr.io/project-zot/zot:v2.1.24
     restart: unless-stopped
     # The worker writes config.json and htpasswd (one account per project) into registry-auth.
     command: [serve, /etc/zot-auth/config.json]
