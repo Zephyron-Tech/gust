@@ -100,7 +100,9 @@ async function waitHealthy(c: Docker.Container, timeoutS: number, emit: Emit) {
  * are masked first: a crash can print the connection string it was given.
  */
 async function emitTail(c: Docker.Container, env: Record<string, string>, emit: Emit) {
-  const raw = (await c.logs({ stdout: true, stderr: true, tail: 25 }).catch(() => null)) as Buffer | null;
+  const raw = (await Promise.resolve()
+    .then(() => c.logs({ stdout: true, stderr: true, tail: 25 }))
+    .catch(() => null)) as Buffer | null;
   if (!raw || raw.length === 0) return emit({ phase: 'fail', line: 'The container printed nothing.' });
   // Docker multiplexes stdout and stderr into frames with an 8-byte header.
   const lines: string[] = [];
