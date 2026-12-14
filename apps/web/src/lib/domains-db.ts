@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { HOSTNAME, previewHost } from '@gust/contracts';
-import { auditEvents, db, deployments, type projects, pullRequests, serviceDomains, services } from '@gust/db';
+import { auditEvents, db, deployments, projects, pullRequests, serviceDomains, services } from '@gust/db';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import { serverIp } from './public-url';
@@ -26,8 +26,17 @@ export type DomainsView = {
   /** Gust's own host, a CNAME target that resolves to the server. */
   cnameTarget: string | null;
   production: ProductionDomain[];
+  /** The domain shown as the project's main one (header, project list). */
+  primary: string;
   previews: PreviewDomain[];
 };
+
+/**
+ * The domain a project is shown under: the one chosen (projects.domain) while the service still serves it,
+ * otherwise the first one it does serve. Removing the chosen domain therefore never leaves a dead name in the header.
+ */
+export const mainDomain = (chosen: string, served: string[]) =>
+  served.length === 0 || served.includes(chosen) ? chosen : (served[0] as string);
 
 type ServiceRow = { s: typeof services.$inferSelect; p: typeof projects.$inferSelect };
 
@@ -84,10 +93,22 @@ export async function listDomains({ s, p }: ServiceRow): Promise<DomainsView> {
     }));
   const previews = [...branchPreviews, ...prPreviews];
 
-  return { serverIp: serverIp(), cnameTarget: domain ?? null, production, previews };
+  return { serverIp: serverIp(), cnameTarget: domain ?? null, production, primary: mainDomain(p.domain, s.domains), previews };
 }
 
 export class DomainError extends Error {}
+
+/** Makes one of the service's domains the project's main one. It must serve (or be live): a domain still waiting for DNS cannot be it. */
+export async function setPrimaryDomain({ s, p }: ServiceRow, raw: string, actor: string) {
+  const host = raw.trim().toLowerCase();
+  const [live] = await db
+    .select({ id: serviceDomains.id })
+    .from(serviceDomains)
+    .where(and(eq(serviceDomains.serviceId, s.id), eq(serviceDomains.host, host), eq(serviceDomains.state, 'live')));
+  if (!s.domains.includes(host) && !live) throw new DomainError(`${host} is not serving yet. Make it the main domain once it is live.`);
+  await db.update(projects).set({ domain: host }).where(eq(projects.id, p.id));
+  await db.insert(auditEvents).values({ actor, action: 'domain.primary', target: `${p.slug}/${s.name}`, detail: { host } });
+}
 
 export async function addDomain({ s, p }: ServiceRow, raw: string, actor: string) {
   const host = raw.trim().toLowerCase().replace(/\.$/, '');
@@ -115,11 +136,12 @@ export async function removeDomain({ s, p }: ServiceRow, host: string, actor: st
     .returning();
   const routed = s.domains.includes(host);
   if (!row && !routed) return { found: false, redeployTag: null };
-  if (routed)
-    await db
-      .update(services)
-      .set({ domains: s.domains.filter((h) => h !== host) })
-      .where(eq(services.id, s.id));
+  if (routed) {
+    const rest = s.domains.filter((h) => h !== host);
+    await db.update(services).set({ domains: rest }).where(eq(services.id, s.id));
+    // The main domain follows: when it was the one removed, the next one that still serves takes over.
+    if (p.domain === host && rest[0]) await db.update(projects).set({ domain: rest[0] }).where(eq(projects.id, p.id));
+  }
   await db.insert(auditEvents).values({ actor, action: 'domain.remove', target: `${p.slug}/${s.name}`, detail: { host } });
   if (!routed) return { found: true, redeployTag: null };
   const [live] = await db

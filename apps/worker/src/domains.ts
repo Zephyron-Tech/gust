@@ -83,6 +83,10 @@ export async function checkDomains(log: Log, resolve: Resolve = resolveA, check:
         await db.update(serviceDomains).set({ error: verdict.error, checkedAt: now }).where(eq(serviceDomains.id, d.id));
         continue;
       }
+      // The first domain of your own replaces the automatic host as the project's main one; later ones do not.
+      const auto = [process.env.GUST_TEMP_DOMAIN, process.env.GUST_DOMAIN].filter(Boolean) as string[];
+      if (auto.some((z) => p.domain.endsWith(`.${z}`)) && !auto.some((z) => d.host.endsWith(`.${z}`)))
+        await db.update(projects).set({ domain: d.host }).where(eq(projects.id, p.id));
       // DNS is right: route it from the next production deploy on.
       if (!s.domains.includes(d.host))
         await db

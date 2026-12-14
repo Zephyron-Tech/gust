@@ -13,7 +13,13 @@ import { useToast } from '@/lib/toast';
 type DomainState = 'pending_dns' | 'applying' | 'live' | 'error';
 type ProductionDomain = { host: string; state: DomainState; error: string | null; checkedAt: string | null };
 type PreviewDomain = PreviewRowData;
-type DomainsView = { serverIp: string | null; cnameTarget: string | null; production: ProductionDomain[]; previews: PreviewDomain[] };
+type DomainsView = {
+  serverIp: string | null;
+  cnameTarget: string | null;
+  production: ProductionDomain[];
+  primary?: string;
+  previews: PreviewDomain[];
+};
 
 const stateTag: Record<DomainState, [string, string]> = {
   pending_dns: ['Waiting for DNS', 'bg-warn/14 text-warn pulse-dot'],
@@ -93,6 +99,14 @@ export default function DomainsPage({ params }: { params: Promise<{ slug: string
     void load();
   }
 
+  async function makePrimary(h: string) {
+    const res = await fetch(`${base}/${encodeURIComponent(h)}/primary`, { method: 'POST' }).catch(() => null);
+    const body = (await res?.json().catch(() => ({}))) as { error?: string };
+    if (!res?.ok) return notify('Could not change the main domain', body.error ?? 'Try again in a moment.', 'err');
+    notify(`${h} is the main domain`);
+    void load();
+  }
+
   async function remove(h: string) {
     if (confirm !== h) {
       setConfirm(h);
@@ -147,7 +161,20 @@ export default function DomainsPage({ params }: { params: Promise<{ slug: string
                     </span>
                   )}
                 </span>
-                <StateTag state={d.state} />
+                <span className="flex items-center gap-2">
+                  {d.host === data?.primary ? (
+                    <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[12.5px] font-medium text-accent">Main</span>
+                  ) : admin && d.state === 'live' ? (
+                    <button
+                      type="button"
+                      onClick={() => void makePrimary(d.host)}
+                      className="rounded-md px-2 py-0.5 text-[12.5px] font-medium text-fg-3 transition-colors duration-150 hover:bg-accent-soft hover:text-accent"
+                    >
+                      Make main
+                    </button>
+                  ) : null}
+                  <StateTag state={d.state} />
+                </span>
                 {admin ? (
                   <button
                     type="button"

@@ -57,6 +57,7 @@ an entry. Pages check the session in `(app)/layout.tsx`.
 | `/api/projects/:slug`                                                                | PATCH, DELETE                      | admin                                 |
 | `/api/projects/:slug/:service/domains`                                               | GET / POST                         | member / admin                        |
 | `/api/projects/:slug/:service/domains/:host`                                         | DELETE                             | admin                                 |
+| `/api/projects/:slug/:service/domains/:host/primary`                                 | POST                               | admin                                 |
 | `/api/projects/:slug/:service/env`                                                   | GET (names, secrets masked) / POST | member / admin                        |
 | `/api/projects/:slug/:service/env/:id`                                               | PUT, DELETE                        | admin                                 |
 | `/api/projects/:slug/:service/env/:id/reveal`                                        | POST                               | admin                                 |

@@ -42,6 +42,7 @@ const EXPECTED: Record<string, Level> = {
   'GET /api/projects/[slug]/[service]/domains': 'member',
   'POST /api/projects/[slug]/[service]/domains': 'admin',
   'DELETE /api/projects/[slug]/[service]/domains/[host]': 'admin',
+  'POST /api/projects/[slug]/[service]/domains/[host]/primary': 'admin',
   'GET /api/projects/[slug]/[service]/env': 'member',
   'POST /api/projects/[slug]/[service]/env': 'admin',
   'PUT /api/projects/[slug]/[service]/env/[id]': 'admin',

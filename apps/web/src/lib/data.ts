@@ -6,6 +6,7 @@ import { adoptedStacks, db, projects, services } from '@gust/db';
 import { and, asc, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 import { cache } from 'react';
 
+import { mainDomain } from './domains-db';
 import { iconCheckDue } from './project-icon';
 import { refreshIconFromSite } from './project-icon-fetch';
 
@@ -58,7 +59,10 @@ async function readProjects(slug?: string): Promise<UiProject[]> {
       id: p.id,
       slug: p.slug,
       repo: p.repo,
-      domain: p.domain,
+      domain: mainDomain(
+        p.domain,
+        apps.flatMap((a) => a.domains),
+      ),
       icon: p.hasIcon ? `/api/projects/${p.slug}/icon?v=${p.iconUpdatedAt?.getTime() ?? 0}` : null,
       productionBranch: p.productionBranch,
       previewBranches: p.previewBranches,
