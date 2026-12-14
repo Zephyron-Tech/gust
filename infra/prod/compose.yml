@@ -298,6 +298,10 @@ services:
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       # Only whether a key is set; the key itself never reaches the web container.
       GITHUB_APP_KEY_SET: ${GITHUB_APP_PRIVATE_KEY:+yes}
+      # A second, read-only GitHub App (Contents and Metadata read) lets the import list private
+      # repositories. This key can read code and nothing else.
+      GITHUB_READ_APP_ID: ${GITHUB_READ_APP_ID:-}
+      GITHUB_READ_APP_PRIVATE_KEY: ${GITHUB_READ_APP_PRIVATE_KEY:-}
       # Signs the GitHub App webhook that opens and closes pull request previews.
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?set GITHUB_WEBHOOK_SECRET in .env}
       # Only this folder is shared with the host: update requests in, status.json out.

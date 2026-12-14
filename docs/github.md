@@ -207,6 +207,20 @@ The private key lives in the shared password manager. Put it in
 printf 'GITHUB_APP_PRIVATE_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' path/to/key.pem)" >> apps/worker/.env
 ```
 
+## Importing private repositories
+
+The import page lists public repositories without any setup. For private ones
+create a **second** GitHub App in the organisation, read-only: permissions
+Contents and Metadata, both read, nothing else; no webhook. Install it on the
+organisation, on the repositories Gust may deploy (the import lists exactly
+those). Give the installer its ID and private key (`GITHUB_READ_APP_ID`,
+`GITHUB_READ_APP_PRIVATE_KEY` in `/opt/gust/.env`, then `gust up`).
+
+It is a separate app on purpose: the web container holds this key, and a key
+that can only read code is what the internet-facing container may hold. The
+app that writes Actions secrets and commit statuses (`GITHUB_APP_*`) stays on
+the worker.
+
 ## Registry access
 
 The action logs in to the registry with the project's own account. Each project

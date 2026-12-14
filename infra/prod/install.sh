@@ -24,7 +24,7 @@
 # Answers can be given as environment variables instead of prompts:
 #   GUST_DOMAIN REGISTRY_DOMAIN ACME_EMAIL GHCR_USER GHCR_TOKEN
 #   AUTHENTIK_ISSUER AUTHENTIK_CLIENT_ID AUTHENTIK_CLIENT_SECRET
-#   GITHUB_APP_ID GITHUB_APP_KEY_FILE BREAK_GLASS_EMAIL
+#   GITHUB_APP_ID GITHUB_APP_KEY_FILE GITHUB_READ_APP_ID GITHUB_READ_APP_KEY_FILE BREAK_GLASS_EMAIL
 #   GUST_HARDEN_SSH=1 GUST_AUTHENTIK_DOMAIN=<domain>
 # GUST_SKIP_SYSTEM=1 skips the system setup (packages, Docker, firewall, SSH,
 # swap, systemd units), for trying the script on a machine that has Docker.
@@ -208,6 +208,19 @@ if [ -n "$GITHUB_APP_ID" ]; then
     GITHUB_APP_KEY="$(awk '{printf "%s\\n", $0}' "$GITHUB_APP_KEY_FILE")"
   else
     GITHUB_APP_KEY="$(existing GITHUB_APP_PRIVATE_KEY)"
+  fi
+fi
+# A second, read-only GitHub App (Contents and Metadata read) for the import page: it lists
+# private repositories. Its key may reach the web container because it can read code and nothing else.
+ask GITHUB_READ_APP_ID "Read-only GitHub App ID for importing private repositories (empty: public repositories only)" "$(existing GITHUB_READ_APP_ID)"
+GITHUB_READ_APP_KEY=""
+if [ -n "$GITHUB_READ_APP_ID" ]; then
+  ask GITHUB_READ_APP_KEY_FILE "Path to the read-only app's private key (.pem, Enter keeps the current one)" ""
+  if [ -n "${GITHUB_READ_APP_KEY_FILE:-}" ]; then
+    [ -f "$GITHUB_READ_APP_KEY_FILE" ] || die "No such file: $GITHUB_READ_APP_KEY_FILE"
+    GITHUB_READ_APP_KEY="$(awk '{printf "%s\\n", $0}' "$GITHUB_READ_APP_KEY_FILE")"
+  else
+    GITHUB_READ_APP_KEY="$(existing GITHUB_READ_APP_PRIVATE_KEY)"
   fi
 fi
 # Public IP of this server, shown in Domains (A record target). Kept if already set.
@@ -493,6 +506,8 @@ env_set AUTHENTIK_CLIENT_SECRET "$AUTHENTIK_CLIENT_SECRET"
 env_set GUST_ADMIN_GROUP "$(existing GUST_ADMIN_GROUP | grep . || echo gust-admin)"
 env_set GITHUB_APP_ID "$GITHUB_APP_ID"
 env_set GITHUB_APP_PRIVATE_KEY "$GITHUB_APP_KEY" dq
+env_set GITHUB_READ_APP_ID "$GITHUB_READ_APP_ID"
+env_set GITHUB_READ_APP_PRIVATE_KEY "$GITHUB_READ_APP_KEY" dq
 env_set GITHUB_ALLOWED_OWNERS "$(existing GITHUB_ALLOWED_OWNERS | grep . || echo Zephyron-Tech)"
 env_set BREAK_GLASS_EMAIL "$BREAK_GLASS_EMAIL"
 env_secret BREAK_GLASS_PASSWORD "$(randpw 24)"
