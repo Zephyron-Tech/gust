@@ -8,6 +8,7 @@ export const QUEUES = {
   nightly: 'database-backup-nightly',
   registry: 'registry',
   previewRemove: 'preview-remove',
+  build: 'github-build',
 } as const;
 export type DeployJob = { deploymentId: string };
 export type DatabaseAction = 'provision' | 'drop' | 'backup' | 'rotate' | 'restore' | 'replace';
@@ -17,6 +18,9 @@ export type RegistryJob = { slug: string; action: 'create' | 'rotate' | 'revoke'
 export type DatabaseJob = { databaseId: string; action: DatabaseAction; file?: string };
 /** Removes a pull request's preview (its containers and route): the PR closed, or was evicted for the limit. */
 export type PreviewRemoveJob = { slug: string; number: number; reason: 'closed' | 'evicted' };
+
+/** Asks GitHub Actions to run the project's deploy workflow on its production branch (workflow_dispatch). */
+export type BuildJob = { slug: string; actor: string };
 
 const url = () => process.env.DATABASE_URL ?? 'postgres://gust:gust@127.0.0.1:5434/gust';
 
@@ -62,4 +66,10 @@ export async function enqueuePreviewRemove(job: PreviewRemoveJob) {
   const boss = await sender();
   await boss.createQueue(QUEUES.previewRemove, { retryLimit: 2, retryDelay: 5, expireInSeconds: 10 * 60 });
   return boss.send(QUEUES.previewRemove, job satisfies PreviewRemoveJob);
+}
+
+export async function enqueueBuild(job: BuildJob) {
+  const boss = await sender();
+  await boss.createQueue(QUEUES.build, { retryLimit: 0, expireInSeconds: 5 * 60 });
+  return boss.send(QUEUES.build, job satisfies BuildJob);
 }

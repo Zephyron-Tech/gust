@@ -78,6 +78,37 @@ export async function setActionsSecrets(repository: string, secrets: Record<stri
   }
 }
 
+/**
+ * Runs the repository's deploy workflow on a branch (workflow_dispatch), as the Gust GitHub App.
+ * The workflow is `.github/workflows/deploy.yml` when it exists, else the only workflow there is.
+ * Returns the address of the Actions page so the UI can link to it. Throws with a reason a person can act on.
+ */
+export async function dispatchDeployWorkflow(repository: string, branch: string): Promise<string> {
+  if (!appConfigured()) throw new Error('GitHub App is not configured on the worker');
+  const token = `token ${await repoToken(repository, { actions: 'write', metadata: 'read' })}`;
+  const list = (await gh(`/repos/${repository}/actions/workflows?per_page=100`, token)) as {
+    workflows?: { id: number; path: string; state: string }[];
+  };
+  const active = (list.workflows ?? []).filter((w) => w.state === 'active');
+  const wf = active.find((w) => w.path === '.github/workflows/deploy.yml') ?? (active.length === 1 ? active[0] : undefined);
+  if (!wf) throw new Error('No deploy workflow found: expected .github/workflows/deploy.yml.');
+  try {
+    await gh(`/repos/${repository}/actions/workflows/${wf.id}/dispatches`, token, {
+      method: 'POST',
+      body: JSON.stringify({ ref: branch }),
+    });
+  } catch (e) {
+    const m = (e as Error).message;
+    if (m.endsWith(': 422')) throw new Error(`${wf.path} has no "workflow_dispatch:" trigger. Add it under "on:" once, then try again.`);
+    if (m.endsWith(': 403') || m.endsWith(': 404'))
+      throw new Error(
+        'The Gust GitHub App may not run workflows: give it "Actions: Read and write" and accept the change in the organisation.',
+      );
+    throw e;
+  }
+  return `https://github.com/${repository}/actions/workflows/${wf.path.split('/').pop()}`;
+}
+
 export function statusBody(state: CommitState, service: string, url: string, error?: string | null) {
   const description = { pending: 'Deploying…', success: 'Live', failure: error ?? 'Deploy failed' }[state];
   return { state, context: `gust/${service}`, target_url: url, description: description.slice(0, 140) };

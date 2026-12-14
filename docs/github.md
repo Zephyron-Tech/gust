@@ -207,6 +207,21 @@ The private key lives in the shared password manager. Put it in
 printf 'GITHUB_APP_PRIVATE_KEY="%s"\n' "$(awk '{printf "%s\\n", $0}' path/to/key.pem)" >> apps/worker/.env
 ```
 
+## Build and deploy from Gust
+
+The deploy dialog has **Build and deploy on GitHub**. It asks GitHub to run the
+project's workflow on the production branch (`workflow_dispatch`), which builds
+the image and deploys it like a push. It needs:
+
+- `workflow_dispatch:` under `on:` in `.github/workflows/deploy.yml` (the
+  workflow Gust generates has it);
+- the **Zephyron Gust** app (the one on the worker) with the permission
+  **Actions: Read and write**, accepted in the organisation's installation.
+
+Gust names the missing one when GitHub refuses. If the workflow's deploy job
+has `if: github.event_name == 'push'`, change it to
+`github.event_name != 'pull_request'`, or the dispatched run builds nothing.
+
 ## Importing private repositories
 
 The import page lists public repositories without any setup. For private ones

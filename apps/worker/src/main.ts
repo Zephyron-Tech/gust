@@ -1,8 +1,8 @@
 // Gust worker: takes deploy jobs from the queue and keeps running services
 // in line with the database.
-import { type DatabaseJob, type DeployJob, type PreviewRemoveJob, QUEUES, type RegistryJob } from '@gust/db/queue';
+import { type BuildJob, type DatabaseJob, type DeployJob, type PreviewRemoveJob, QUEUES, type RegistryJob } from '@gust/db/queue';
 import { PgBoss } from 'pg-boss';
-
+import { runBuildJob } from './build-job';
 import {
   backupDatabase,
   dropDatabase,
@@ -31,6 +31,7 @@ await boss.start();
 await boss.createQueue(QUEUES.deploy, { retryLimit: 0, expireInSeconds: 15 * 60 });
 await boss.createQueue(QUEUES.database, { retryLimit: 0, expireInSeconds: 5 * 60 });
 await boss.createQueue(QUEUES.registry, { retryLimit: 0, expireInSeconds: 5 * 60 });
+await boss.createQueue(QUEUES.build, { retryLimit: 0, expireInSeconds: 5 * 60 });
 await boss.createQueue(QUEUES.previewRemove, { retryLimit: 2, retryDelay: 5, expireInSeconds: 10 * 60 });
 await recoverDatabases(log);
 // Not awaited: a Redis that is down must not hold the worker back; the interval below retries.
@@ -81,6 +82,12 @@ await boss.work<DatabaseJob>(QUEUES.database, { batchSize: 1, localConcurrency: 
 await boss.work<RegistryJob>(QUEUES.registry, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
   if (!job) return;
   await runRegistryJob(job.data, log).catch((e) => log(`registry job crashed: ${(e as Error).message}`));
+});
+
+// "Build and deploy" requests from the UI: the workflow is dispatched on GitHub.
+await boss.work<BuildJob>(QUEUES.build, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
+  if (!job) return;
+  await runBuildJob(job.data, log).catch((e) => log(`build job crashed: ${(e as Error).message}`));
 });
 
 // Pull request previews removed when the PR closes or the project's limit evicts them.

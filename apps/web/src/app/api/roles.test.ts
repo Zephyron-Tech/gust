@@ -60,6 +60,8 @@ const EXPECTED: Record<string, Level> = {
   'DELETE /api/projects/[slug]/icon': 'admin',
   'POST /api/projects/[slug]/power': 'admin',
   'POST /api/projects/[slug]/registry': 'admin',
+  'POST /api/projects/[slug]/build': 'admin',
+  'GET /api/projects/[slug]/build': 'admin',
   'GET /api/registry/tags': 'member',
   'DELETE /api/registry/tags': 'admin',
   'POST /api/projects/[slug]/databases/[id]/replace': 'admin',

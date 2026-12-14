@@ -119,8 +119,8 @@ function DeployDialog({ project, service, image }: { project: string; service: s
             )}
             {tags?.length === 0 && (
               <p className="py-3 text-[14px] text-fg-3">
-                No images of <span className="font-mono text-[13px]">{image}</span> in the registry yet. The first push from GitHub Actions
-                builds one.
+                No images of <span className="font-mono text-[13px]">{image}</span> in the registry yet. Build one on GitHub: Gust starts
+                the workflow, which builds the image and deploys it.
               </p>
             )}
             {tags?.map((t) => (
@@ -142,6 +142,7 @@ function DeployDialog({ project, service, image }: { project: string; service: s
               </label>
             ))}
           </fieldset>
+          <BuildOnGithub project={project} />
           <div className="mt-6 flex justify-end gap-2">
             <Dialog.Close className={btn.ghost}>Cancel</Dialog.Close>
             <button
@@ -160,6 +161,62 @@ function DeployDialog({ project, service, image }: { project: string; service: s
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+type BuildResult = { ok: boolean; at: string; url: string | null; error: string | null } | null;
+
+// Starts the project's GitHub Actions deploy workflow from Gust: it builds the newest commit of the
+// production branch and deploys it. The worker does the dispatch; this follows how it went.
+function BuildOnGithub({ project }: { project: string }) {
+  const [state, setState] = useState<'idle' | 'asking' | 'done'>('idle');
+  const [result, setResult] = useState<BuildResult>(null);
+
+  async function start() {
+    setState('asking');
+    setResult(null);
+    const since = Date.now() - 2000;
+    const res = await fetch(`/api/projects/${project}/build`, { method: 'POST' }).catch(() => null);
+    if (!res?.ok) {
+      setResult({ ok: false, at: '', url: null, error: 'Gust could not queue the request. Try again.' });
+      return setState('done');
+    }
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const body = (await fetch(`/api/projects/${project}/build`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .catch(() => null)) as { last: BuildResult } | null;
+      if (body?.last && Date.parse(body.last.at) >= since) {
+        setResult(body.last);
+        return setState('done');
+      }
+    }
+    setResult({ ok: false, at: '', url: null, error: 'The worker did not answer in time. Check Logs of the worker.' });
+    setState('done');
+  }
+
+  return (
+    <div className="mt-4 space-y-2 border-t border-line pt-4">
+      <button type="button" className={btn.secondary} disabled={state === 'asking'} onClick={() => void start()}>
+        {state === 'asking' ? 'Asking GitHub…' : 'Build and deploy on GitHub'}
+      </button>
+      {state === 'done' && result?.ok ? (
+        <p className="text-[13.5px] text-fg-3">
+          Started. The workflow builds the image, then Gust deploys it; follow it in Deployments
+          {result.url ? (
+            <>
+              {' '}
+              or{' '}
+              <a href={result.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                on GitHub
+              </a>
+            </>
+          ) : null}
+          .
+        </p>
+      ) : null}
+      {state === 'done' && result && !result.ok ? <p className="text-[13.5px] text-err">{result.error}</p> : null}
+    </div>
   );
 }
 

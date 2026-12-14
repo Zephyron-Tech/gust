@@ -65,6 +65,7 @@ on:
     branches: [${branches}]
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch: # the "Build and deploy" button in Gust
 
 permissions:
   contents: read

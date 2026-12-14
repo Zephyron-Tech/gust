@@ -65,6 +65,7 @@ an entry. Pages check the session in `(app)/layout.tsx`.
 | `/api/projects/:slug/databases/:id` (+ `backup`, `rotate`), `…/restore`, `…/replace` | DELETE, POST                       | admin                                 |
 | `/api/projects/:slug/icon`                                                           | GET / PUT, POST, DELETE            | member / admin                        |
 | `/api/projects/:slug/registry`                                                       | POST                               | admin                                 |
+| `/api/projects/:slug/build`                                                          | POST, GET                          | admin                                 |
 | `/api/registry/tags`                                                                 | GET / DELETE                       | member / admin                        |
 | `/api/server/metrics`                                                                | GET                                | member                                |
 | `/api/sessions`                                                                      | GET                                | admin                                 |
