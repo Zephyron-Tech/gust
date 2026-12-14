@@ -100,7 +100,7 @@ services:
   # OCI registry. Docker treats localhost registries as trusted, so
   # `docker push localhost:5050/demo/hello:v1` works without TLS in dev.
   zot:
-    image: ghcr.io/project-zot/zot:v2.1.23
+    image: ghcr.io/project-zot/zot:v2.1.24
     restart: unless-stopped
     volumes:
       - ./zot/config.json:/etc/zot/config.json:ro
