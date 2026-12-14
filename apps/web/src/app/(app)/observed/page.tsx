@@ -33,6 +33,11 @@ export default function ObservedPage() {
 
   useEffect(() => {
     void load();
+    // Keep the list current while the page is open and visible.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 15_000);
+    return () => clearInterval(timer);
   }, [load]);
 
   async function refresh() {
@@ -67,6 +72,8 @@ export default function ObservedPage() {
       />
 
       {error ? <p className="rounded-2xl border border-err/30 bg-err/10 px-5 py-3.5 text-[14px] text-err">{error}</p> : null}
+
+      {stacks === null && !error ? <p className="px-1 text-[14.5px] text-fg-3">Reading the containers on this server…</p> : null}
 
       {stacks && stacks.length === 0 ? (
         <Panel className="px-5 py-6 text-[14.5px] text-fg-3">

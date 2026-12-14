@@ -74,7 +74,9 @@ export function databaseOf(image: string): 'postgres' | 'mysql' | 'redis' | null
 
 /** Memory in use by a container, without the page cache Docker counts too. */
 async function memoryMb(container: Dockerode.Container): Promise<number | null> {
-  const s = (await container.stats({ stream: false }).catch(() => null)) as {
+  const s = (await Promise.race([container.stats({ stream: false }), new Promise<null>((r) => setTimeout(() => r(null), 8000))]).catch(
+    () => null,
+  )) as {
     memory_stats?: { usage?: number; stats?: { inactive_file?: number; cache?: number } };
   } | null;
   const usage = s?.memory_stats?.usage;
@@ -140,7 +142,7 @@ async function describe(x: Listed): Promise<ObservedContainer> {
   };
 }
 
-export async function listObserved(): Promise<ObservedStack[]> {
+async function sweep(): Promise<ObservedStack[]> {
   const list = await docker.listContainers({ all: true, filters: { label: [COMPOSE_PROJECT] } });
   const stacks = new Map<string, { path: string; domains: string[]; items: Listed[] }>();
   for (const x of list) {
@@ -152,13 +154,41 @@ export async function listObserved(): Promise<ObservedStack[]> {
     stacks.set(project, stack);
   }
 
-  const out: ObservedStack[] = [];
-  for (const [name, stack] of [...stacks.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const containers = await Promise.all(stack.items.sort((a, b) => serviceName(a).localeCompare(serviceName(b))).map(describe));
-    out.push({ name, path: stack.path, domain: stack.domains[0] ?? null, domains: stack.domains, containers });
-  }
-  return out;
+  // Every container at once: a stats sample takes a second or two, and one by one it adds up to half a minute.
+  return Promise.all(
+    [...stacks.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(async ([name, stack]) => ({
+        name,
+        path: stack.path,
+        domain: stack.domains[0] ?? null,
+        domains: stack.domains,
+        containers: await Promise.all(stack.items.sort((a, b) => serviceName(a).localeCompare(serviceName(b))).map(describe)),
+      })),
+  );
 }
+
+let cached: { at: number; value: ObservedStack[] } | null = null;
+let inflight: Promise<ObservedStack[]> | null = null;
+
+/** The same list, at most one Docker sweep at a time and at most one every 10 s, however many pages ask. */
+export async function listObserved(): Promise<ObservedStack[]> {
+  if (cached && Date.now() - cached.at < 10_000) return cached.value;
+  inflight ??= sweep()
+    .then((value) => {
+      cached = { at: Date.now(), value };
+      return value;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+}
+
+/** Forget the cached list, so the next page shows what an action just did. */
+export const forgetObserved = () => {
+  cached = null;
+};
 
 export type StackAction = 'restart' | 'stop' | 'start';
 
@@ -176,6 +206,7 @@ export async function actOnObserved(project: string, action: StackAction): Promi
       } else if (x.State !== 'running') await c.start();
     }),
   );
+  forgetObserved();
   return items.map(serviceName);
 }
 

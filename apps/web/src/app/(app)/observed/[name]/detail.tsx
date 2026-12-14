@@ -34,6 +34,10 @@ export function ObservedDetail({ name }: { name: string }) {
 
   useEffect(() => {
     void load();
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 15_000);
+    return () => clearInterval(timer);
   }, [load]);
 
   async function refresh() {
