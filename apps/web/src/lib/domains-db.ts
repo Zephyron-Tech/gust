@@ -106,7 +106,8 @@ export async function setPrimaryDomain({ s, p }: ServiceRow, raw: string, actor:
     .from(serviceDomains)
     .where(and(eq(serviceDomains.serviceId, s.id), eq(serviceDomains.host, host), eq(serviceDomains.state, 'live')));
   if (!s.domains.includes(host) && !live) throw new DomainError(`${host} is not serving yet. Make it the main domain once it is live.`);
-  await db.update(projects).set({ domain: host }).where(eq(projects.id, p.id));
+  // A new main domain is a new site to ask for an icon: forget the last (failed) check.
+  await db.update(projects).set({ domain: host, iconCheckedAt: null }).where(eq(projects.id, p.id));
   await db.insert(auditEvents).values({ actor, action: 'domain.primary', target: `${p.slug}/${s.name}`, detail: { host } });
 }
 
@@ -140,7 +141,7 @@ export async function removeDomain({ s, p }: ServiceRow, host: string, actor: st
     const rest = s.domains.filter((h) => h !== host);
     await db.update(services).set({ domains: rest }).where(eq(services.id, s.id));
     // The main domain follows: when it was the one removed, the next one that still serves takes over.
-    if (p.domain === host && rest[0]) await db.update(projects).set({ domain: rest[0] }).where(eq(projects.id, p.id));
+    if (p.domain === host && rest[0]) await db.update(projects).set({ domain: rest[0], iconCheckedAt: null }).where(eq(projects.id, p.id));
   }
   await db.insert(auditEvents).values({ actor, action: 'domain.remove', target: `${p.slug}/${s.name}`, detail: { host } });
   if (!routed) return { found: true, redeployTag: null };
