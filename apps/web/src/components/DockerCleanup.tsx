@@ -9,7 +9,8 @@ import { announceServerChange } from '@/lib/useServerMetrics';
 import { RefreshButton, withMinimumSpin } from './RefreshButton';
 import { btn, PageHead, Panel } from './ui';
 
-type Usage = { unusedImages: number; unusedImageMb: number; stoppedGustContainers: number };
+type Kept = { image: string; mb: number; reason: string };
+type Usage = { unusedImages: number; unusedImageMb: number; stoppedGustContainers: number; kept?: Kept[] };
 
 // The host samples disk once a minute, so the freed space shows after the next sample.
 const SAMPLE_POLL_MS = 5_000;
@@ -37,6 +38,8 @@ export function DockerCleanup() {
   const [refreshing, setRefreshing] = useState(false);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  // What the last cleanup could not remove, and why; shown until the next one.
+  const [left, setLeft] = useState<Kept[]>([]);
   // Set after a cleanup until the host has sampled disk again.
   const [settling, setSettling] = useState(false);
 
@@ -88,6 +91,7 @@ export function DockerCleanup() {
       imagesDeleted?: number;
       containersDeleted?: number;
       spaceReclaimedMb?: number;
+      kept?: Kept[];
       error?: string;
     } | null;
     if (!res?.ok) return notify('Nothing removed', body?.error ?? 'Try again.', 'err');
@@ -96,6 +100,7 @@ export function DockerCleanup() {
       `${body?.imagesDeleted ?? 0} images and ${body?.containersDeleted ?? 0} containers removed, ${size(body?.spaceReclaimedMb ?? 0)} freed.`,
       'ok',
     );
+    setLeft(body?.kept ?? []);
     void load();
     announceServerChange();
     void waitForSample(before);
@@ -120,6 +125,15 @@ export function DockerCleanup() {
             </>
           ) : (
             <p className="text-fg-3">Reading the host…</p>
+          )}
+          {(left.length ? left : (usage?.kept ?? [])).length > 0 && (
+            <ul className="space-y-0.5 pt-1 text-[13px] text-fg-3">
+              {(left.length ? left : (usage?.kept ?? [])).map((k) => (
+                <li key={`${k.image}-${k.reason}`}>
+                  <span className="text-fg-2">{k.image}</span> ({size(k.mb)}) stays: {k.reason}
+                </li>
+              ))}
+            </ul>
           )}
           {settling && <p className="text-[13px] text-fg-3">Freed space shows after the host’s next sample, within a minute.</p>}
         </div>

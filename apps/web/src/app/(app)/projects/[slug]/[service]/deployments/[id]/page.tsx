@@ -1,7 +1,17 @@
 'use client';
 
 import { type Deployment, environmentOf, RUNNING_STATES } from '@gust/contracts';
-import { ArrowCounterClockwise, ArrowDown, ArrowSquareOut, Check, Copy, X } from '@phosphor-icons/react/ssr';
+import {
+  ArrowClockwise,
+  ArrowCounterClockwise,
+  ArrowDown,
+  ArrowSquareOut,
+  Check,
+  Copy,
+  GithubLogo,
+  Hammer,
+  X,
+} from '@phosphor-icons/react/ssr';
 import Link from 'next/link';
 import { use, useEffect, useRef, useState } from 'react';
 import { Ago } from '@/components/Ago';
@@ -10,6 +20,7 @@ import { btn, Code, cx, Pill } from '@/components/ui';
 import { triggerLabel } from '@/lib/deploy-labels';
 import { failedStep } from '@/lib/deploy-steps';
 import { useDeploy, useDeploymentDetail, useServiceDeployments } from '@/lib/deployments';
+import { useToast } from '@/lib/toast';
 
 const PHASES = ['Queued', 'Pull image', 'Start', 'Health check', 'Live'];
 
@@ -36,6 +47,29 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
   const pinned = useRef(true);
   const [following, setFollowing] = useState(true);
   const [copied, setCopied] = useState(false);
+  const { notify } = useToast();
+  // The GitHub repository of the project, for the links on a failed deploy.
+  const [repo, setRepo] = useState<string | null>(null);
+  const [building, setBuilding] = useState(false);
+  useEffect(() => {
+    void fetch('/api/projects')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: { slug: string; repo?: string | null }[]) => setRepo(list.find((p) => p.slug === slug)?.repo ?? null))
+      .catch(() => {});
+  }, [slug]);
+
+  async function buildAgain() {
+    setBuilding(true);
+    const res = await fetch(`/api/projects/${slug}/build`, { method: 'POST' }).catch(() => null);
+    setBuilding(false);
+    if (res?.ok) notify('Build requested', 'GitHub builds the newest commit and Gust deploys it. Follow it in Deployments.', 'ok');
+    else
+      notify(
+        'Could not start the build',
+        res?.status === 403 ? 'Only admins can start a build.' : 'Gust did not accept the request. Try again.',
+        'err',
+      );
+  }
   const lines = d?.logs.length ?? 0;
 
   // Follow the log while the reader stays at the bottom; leave it alone once they scroll up.
@@ -90,6 +124,38 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
             <a href={d.previewUrl} target="_blank" rel="noreferrer" className={btn.secondary}>
               Open preview <ArrowSquareOut />
             </a>
+          )}
+          {d.state === 'failed' && (
+            <>
+              {repo && (
+                <a
+                  href={`https://github.com/${repo}/actions?query=${encodeURIComponent(`branch:${d.branch}`)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={btn.secondary}
+                >
+                  <GithubLogo /> GitHub run
+                </a>
+              )}
+              <button
+                type="button"
+                className={btn.secondary}
+                disabled={busy() || building}
+                onClick={() => void buildAgain()}
+                title="Builds the newest commit on GitHub, for when the image is missing from the registry"
+              >
+                <Hammer /> Redeploy with a new build
+              </button>
+              <button
+                type="button"
+                className={btn.primary}
+                disabled={busy(d.preview ? d.branch : null)}
+                onClick={() => deploy(slug, service, { tag: d.sha, ...(d.preview && { branch: d.branch }) })}
+                title="Deploys this same image again"
+              >
+                <ArrowClockwise /> Retry
+              </button>
+            </>
           )}
           {/* Rollbacks stay on production; a preview is replaced by the next push to its branch. */}
           {d.state === 'superseded' && environmentOf(d).kind === 'production' && (

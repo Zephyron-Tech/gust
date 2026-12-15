@@ -276,3 +276,12 @@ GUST_TOKEN="$(pnpm --silent --filter @gust/web dev:oidc --sha $sha)" \
 `dev:oidc` takes `--repo`, `--ref`, `--sha`, `--actor` and `--audience`, so
 the refusals can be tried the same way (`--repo someone/else`,
 `--ref refs/heads/feature`).
+
+## What the deploy dialog shows
+
+The shared action labels every image it builds with the commit's first line (`dev.gust.message`), its
+author (`dev.gust.author`) and the build time (`org.opencontainers.image.created`). The Deploy dialog reads
+them from the registry, so each tag shows the commit message, short hash, author and time, newest build
+first, with Live and Failed marked. Images built before the labels existed borrow the message and author
+from the deployments Gust ran with that tag. A workflow that builds without the shared action can set the
+same labels itself.

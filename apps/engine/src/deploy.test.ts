@@ -9,6 +9,10 @@ type Health = 'starting' | 'healthy' | 'unhealthy' | 'exited';
 const calls: string[] = [];
 const state = {
   imageOnServer: false,
+  /** A pull that reports success but leaves nothing behind (full disk, or a cleanup at the same time). */
+  pullLeavesNothing: false,
+  /** Image refs a deploy held while it pulled. */
+  heldWhilePulling: [] as string[],
   pullFails: false,
   startFails: false,
   health: ['starting', 'healthy'] as Health[],
@@ -51,7 +55,9 @@ vi.mock('./docker', () => ({
   imageExists: async () => state.imageOnServer,
   pull: async (_image: string, onProgress?: (line: string) => void) => {
     calls.push('pull');
+    state.heldWhilePulling.push(...imagesInDeploy());
     if (state.pullFails) throw new Error('manifest unknown');
+    if (!state.pullLeavesNothing) state.imageOnServer = true;
     onProgress?.('abc: Pull complete');
   },
   docker: {
@@ -96,6 +102,7 @@ vi.mock('./routing', () => ({
 
 vi.stubEnv('GUST_DRAIN_GRACE_MS', '0');
 const { deploy } = await import('./deploy');
+const { imagesInDeploy } = await import('./inflight');
 
 const spec = (over: Partial<DeploySpec> = {}): DeploySpec => ({
   deploymentId: 'dpl_test1',
@@ -130,6 +137,8 @@ beforeEach(() => {
   calls.length = 0;
   Object.assign(state, {
     imageOnServer: false,
+    pullLeavesNothing: false,
+    heldWhilePulling: [],
     pullFails: false,
     startFails: false,
     health: ['starting', 'healthy'],
@@ -184,6 +193,20 @@ describe('deploy (blue/green)', { timeout: 15_000 }, () => {
     expect(result).toEqual({ ok: false });
     expect(calls).toEqual(['pull']);
     expect(events.at(-1)).toMatchObject({ phase: 'fail', state: 'failed' });
+  });
+
+  it('holds the image against cleanup while it pulls, and lets go afterwards', async () => {
+    await run();
+    expect(state.heldWhilePulling).toEqual([spec().image]);
+    expect(imagesInDeploy()).toEqual([]);
+  });
+
+  it('pulls once more when the image is gone after a pull, then fails with the likely cause', async () => {
+    state.pullLeavesNothing = true;
+    const { result, events } = await run();
+    expect(result).toEqual({ ok: false });
+    expect(calls).toEqual(['pull', 'pull']);
+    expect(events.at(-1)?.line).toMatch(/disappeared right after it was pulled.*full disk/);
   });
 
   it('removes the new container and keeps the old one when it never gets healthy', async () => {

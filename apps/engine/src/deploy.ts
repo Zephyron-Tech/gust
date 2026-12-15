@@ -8,10 +8,13 @@
 //      give in-flight requests a moment, then stop them
 // On any failure before step 5 the new container is removed and the old one
 // keeps serving.
+import { statfsSync } from 'node:fs';
+
 import { type DeployEvent, type DeploySpec, LABEL } from '@gust/contracts';
 import type Docker from 'dockerode';
 
 import { docker, EDGE_NETWORK, imageExists, pull } from './docker';
+import { holdImage } from './inflight';
 import { drain, routeName, undrain, waitTraefik } from './routing';
 
 type Emit = (e: Omit<DeployEvent, 'ts'>) => void;
@@ -135,7 +138,47 @@ async function emitTail(c: Docker.Container, env: Record<string, string>, emit: 
   }
 }
 
+/** Free space on the host's disk, as far as the engine can see it; null when it cannot tell. */
+function freeDiskNote(): string {
+  try {
+    const s = statfsSync('/');
+    const freeGb = (s.bavail * s.bsize) / 1024 ** 3;
+    return ` Free disk space on the server: ${freeGb.toFixed(1)} GB.`;
+  } catch {
+    return '';
+  }
+}
+
+/** Makes sure the image is on the server, pulling it again once when it vanished after a successful pull. */
+async function ensureImage(image: string, emit: Emit): Promise<boolean> {
+  if (await imageExists(image)) return true;
+  emit({ phase: 'pull', line: `${image} is not on the server after the pull, pulling once more` });
+  try {
+    await pull(image, (line) => emit({ phase: 'pull', line }));
+  } catch (e) {
+    emit({ phase: 'fail', state: 'failed', line: `Pull failed: ${(e as Error).message}.${freeDiskNote()}` });
+    return false;
+  }
+  if (await imageExists(image)) return true;
+  emit({
+    phase: 'fail',
+    state: 'failed',
+    line: `The image ${image} disappeared right after it was pulled. The usual cause is a full disk (the layers could not be unpacked) or a cleanup that ran at the same time.${freeDiskNote()}`,
+  });
+  return false;
+}
+
 export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolean; containerId?: string }> {
+  // Cleanup leaves this image alone for as long as the deploy runs.
+  const release = holdImage(spec.image);
+  try {
+    return await runDeploy(spec, emit);
+  } finally {
+    release();
+  }
+}
+
+async function runDeploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolean; containerId?: string }> {
   const name = serviceName(spec);
   emit({ phase: 'queue', state: 'queued', line: `${spec.deploymentId} for ${spec.project}/${spec.service}` });
 
@@ -147,10 +190,12 @@ export async function deploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolea
     try {
       await pull(spec.image, (line) => emit({ phase: 'pull', line }));
     } catch (e) {
-      emit({ phase: 'fail', state: 'failed', line: `Pull failed: ${(e as Error).message}` });
+      emit({ phase: 'fail', state: 'failed', line: `Pull failed: ${(e as Error).message}.${freeDiskNote()}` });
       return { ok: false };
     }
   }
+  // The image must really be there before a container is made from it.
+  if (!(await ensureImage(spec.image, emit))) return { ok: false };
 
   // 2. New container next to the old one
   const previous = await running(spec.project, spec.service, spec.branch);

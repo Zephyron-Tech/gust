@@ -74,27 +74,33 @@ export function ProjectActions({
   );
 }
 
+type ImageRow = { tag: string; created: string | null; message: string | null; author: string | null };
+
 // Picks an image tag from the registry and deploys it through the engine.
 function DeployDialog({ project, service, image }: { project: string; service: string; image: string }) {
   const deploy = useDeploy();
   const { items, busy } = useServiceDeployments(project, service);
   const [open, setOpen] = useState(false);
-  const [tags, setTags] = useState<string[] | null>(null);
+  const [tags, setTags] = useState<ImageRow[] | null>(null);
   const [tag, setTag] = useState<string | null>(null);
   const live = items?.find((d) => d.state === 'live' && environmentOf(d).kind === 'production')?.sha;
+  // The newest production attempt, when it failed: that row is marked.
+  const latest = items?.find((d) => environmentOf(d).kind === 'production');
+  const failed = latest?.state === 'failed' ? latest.sha : undefined;
 
   useEffect(() => {
     if (!open) return;
     setTags(null);
     fetch(`/api/registry/tags?repo=${encodeURIComponent(image)}`)
       .then((r) => (r.ok ? r.json() : { tags: [] }))
-      .then((b: { tags?: string[] }) => {
+      .then((b: { tags?: ImageRow[] }) => {
+        // Newest build first: that is what a plain confirm deploys.
         const list = b.tags ?? [];
         setTags(list);
-        setTag(list.find((t) => t !== live) ?? list[0] ?? null);
+        setTag(list[0]?.tag ?? null);
       })
       .catch(() => setTags([]));
-  }, [open, image, live]);
+  }, [open, image]);
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -103,7 +109,7 @@ function DeployDialog({ project, service, image }: { project: string; service: s
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/40 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Popup className="fixed top-[20vh] left-1/2 z-50 w-[440px] -translate-x-1/2 rounded-2xl border border-raised-line bg-raised p-6 shadow-pop transition-[scale,opacity] duration-200 ease-[var(--ease-out)] data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.97] data-starting-style:opacity-0">
+        <Dialog.Popup className="fixed top-[20vh] left-1/2 z-50 w-[520px] -translate-x-1/2 rounded-2xl border border-raised-line bg-raised p-6 shadow-pop transition-[scale,opacity] duration-200 ease-[var(--ease-out)] data-ending-style:scale-[0.97] data-ending-style:opacity-0 data-starting-style:scale-[0.97] data-starting-style:opacity-0">
           <Dialog.Title className="font-display text-[20px] font-semibold tracking-tight">
             Deploy {project}/{service}
           </Dialog.Title>
@@ -125,19 +131,27 @@ function DeployDialog({ project, service, image }: { project: string; service: s
             )}
             {tags?.map((t) => (
               <label
-                key={t}
+                key={t.tag}
                 className={cx(
-                  'flex w-full cursor-pointer items-center justify-between rounded-xl border px-4 py-3 transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-accent',
-                  tag === t ? 'border-accent bg-accent-soft' : 'border-line hover:border-fg-3',
+                  'flex w-full cursor-pointer items-start justify-between gap-3 rounded-xl border px-4 py-3 transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-accent',
+                  tag === t.tag ? 'border-accent bg-accent-soft' : 'border-line hover:border-fg-3',
                 )}
               >
-                <input type="radio" name="tag" value={t} checked={tag === t} onChange={() => setTag(t)} className="sr-only" />
-                <span className="font-mono text-[13.5px]">
-                  {image}:{t}
+                <input type="radio" name="tag" value={t.tag} checked={tag === t.tag} onChange={() => setTag(t.tag)} className="sr-only" />
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block truncate text-[14.5px] font-medium">
+                    {t.message ?? <span className="text-fg-3">No commit message recorded</span>}
+                  </span>
+                  <span className="block truncate text-[13px] text-fg-3">
+                    <span className="font-mono text-[12.5px]">{t.tag}</span>
+                    {t.author ? ` · ${t.author}` : ''}
+                    {t.created ? ` · ${new Date(t.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
+                  </span>
                 </span>
-                <span className="flex items-center gap-2 text-[13px] text-fg-3">
-                  {t === live && 'running now'}
-                  {tag === t && <Check size={16} weight="bold" className="pop-in text-accent" />}
+                <span className="flex shrink-0 items-center gap-2 pt-0.5 text-[12.5px] font-medium">
+                  {t.tag === live && <span className="rounded-md bg-ok/14 px-2 py-0.5 text-ok">Live</span>}
+                  {t.tag === failed && <span className="rounded-md bg-err/14 px-2 py-0.5 text-err">Failed</span>}
+                  {tag === t.tag && <Check size={16} weight="bold" className="pop-in text-accent" />}
                 </span>
               </label>
             ))}

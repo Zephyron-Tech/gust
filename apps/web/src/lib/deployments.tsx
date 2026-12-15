@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useToast } from './toast';
+import { announceServerChange } from './useServerMetrics';
 
 export type UiDeployment = Deployment & { containerId?: string };
 
@@ -97,6 +98,8 @@ export function DeploymentsProvider({ children }: { children: ReactNode }) {
       for (const d of page.items) {
         if (watching.current.get(d.id) !== key || running(d)) continue;
         watching.current.delete(d.id);
+        // A deploy pulls layers and removes old containers: the disk numbers on screen are out of date.
+        announceServerChange();
         if (d.state === 'live')
           notify(
             `${d.project}/${d.service} is live`,

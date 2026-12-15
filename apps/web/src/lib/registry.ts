@@ -21,7 +21,15 @@ const MANIFEST_ACCEPT = [
 
 let cache: { at: number; repos: RegistryRepo[] } | null = null;
 
-export type RegistryTag = { tag: string; digest: string | null; sizeMb: number | null; created: string | null };
+export type RegistryTag = {
+  tag: string;
+  digest: string | null;
+  sizeMb: number | null;
+  created: string | null;
+  /** The commit's first line and author, from the image's labels (set by the deploy action); null on older images. */
+  message: string | null;
+  author: string | null;
+};
 
 const baseUrl = () => process.env.REGISTRY_URL ?? 'http://127.0.0.1:5050';
 
@@ -100,7 +108,7 @@ async function manifestWithDigest(repo: string, ref: string) {
 /** Size and build time of a tag's image; an index is followed to its linux/amd64 child. */
 async function imageInfo(repo: string, body: unknown) {
   const m = readManifest(body);
-  if (!m) return { sizeMb: null, created: null };
+  if (!m) return { sizeMb: null, created: null, message: null, author: null };
   let image = body;
   let bytes: number | null = m.kind === 'image' ? m.bytes : null;
   if (m.kind === 'index') {
@@ -114,10 +122,21 @@ async function imageInfo(repo: string, body: unknown) {
   }
   const configDigest = (image as { config?: { digest?: unknown } } | null)?.config?.digest;
   const config =
-    typeof configDigest === 'string' ? ((await getJson(`/v2/${repo}/blobs/${configDigest}`)) as { created?: unknown } | null) : null;
+    typeof configDigest === 'string'
+      ? ((await getJson(`/v2/${repo}/blobs/${configDigest}`)) as {
+          created?: unknown;
+          config?: { Labels?: Record<string, unknown> | null };
+        } | null)
+      : null;
+  const labels = config?.config?.Labels ?? {};
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  // The label records when CI built it; the config's own `created` is the same moment unless the builder pins it.
+  const built = text(labels['org.opencontainers.image.created']) ?? (typeof config?.created === 'string' ? config.created : null);
   return {
     sizeMb: bytes === null ? null : toMb(bytes),
-    created: typeof config?.created === 'string' ? config.created : null,
+    created: built,
+    message: text(labels['dev.gust.message']),
+    author: text(labels['dev.gust.author']),
   };
 }
 
@@ -139,7 +158,7 @@ async function fetchTags(repo: string): Promise<RegistryTag[] | null> {
   const rows = await Promise.all(
     tags.map(async (tag): Promise<RegistryTag> => {
       const top = await manifestWithDigest(repo, tag);
-      if (!top) return { tag, digest: null, sizeMb: null, created: null };
+      if (!top) return { tag, digest: null, sizeMb: null, created: null, message: null, author: null };
       return { tag, digest: top.digest, ...(await imageInfo(repo, top.body)) };
     }),
   );

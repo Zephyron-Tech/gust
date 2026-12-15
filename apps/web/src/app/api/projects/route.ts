@@ -39,6 +39,7 @@ export async function GET(req: Request) {
       const first = p.services.find((s) => s.type === 'app') ?? p.services[0];
       return {
         slug: p.slug,
+        repo: p.repo || null,
         health: p.health,
         domain: p.domain,
         icon: p.icon,

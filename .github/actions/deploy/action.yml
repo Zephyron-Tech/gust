@@ -104,17 +104,26 @@ runs:
         CONTEXT: ${{ inputs.context }}
         DOCKERFILE: ${{ steps.dockerfile.outputs.path }}
         BUILD_ARGS: ${{ inputs.build-args }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
       run: |
         tag="${GITHUB_SHA::12}"
         # Pull request builds go to <image>-pr, so they cannot push production tags out of the registry.
         if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then IMAGE="${IMAGE}-pr"; fi
         ref="$REGISTRY/$IMAGE:$tag"
+        # What the deploy dialog shows next to the tag: the commit's first line and author. A pull request
+        # shows its title; other runs read them from the checked-out commit.
+        subject="${PR_TITLE:-$(git -C "$CONTEXT" log -1 --format=%s 2>/dev/null || true)}"
+        author="$(git -C "$CONTEXT" log -1 --format=%an 2>/dev/null || true)"
+        subject="${subject//$'\n'/ }"; subject="${subject:0:200}"
         args=()
         while IFS= read -r line; do [[ -n "$line" ]] && args+=(--build-arg "$line"); done <<<"$BUILD_ARGS"
         docker buildx build "$CONTEXT" --file "$DOCKERFILE" "${args[@]}" \
           --platform linux/amd64 --tag "$ref" --provenance=false --sbom=false \
           --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
           --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+          --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          --label "dev.gust.message=$subject" \
+          --label "dev.gust.author=$author" \
           --push
         echo "tag=$tag" >>"$GITHUB_OUTPUT"
 
