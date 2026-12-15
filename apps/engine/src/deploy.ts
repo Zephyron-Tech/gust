@@ -190,7 +190,12 @@ async function runDeploy(spec: DeploySpec, emit: Emit): Promise<{ ok: boolean; c
     try {
       await pull(spec.image, (line) => emit({ phase: 'pull', line }));
     } catch (e) {
-      emit({ phase: 'fail', state: 'failed', line: `Pull failed: ${(e as Error).message}.${freeDiskNote()}` });
+      const msg = (e as Error).message;
+      // A missing image is not a disk problem: say what to do instead of showing free space.
+      const hint = /not found|404|manifest unknown/i.test(msg)
+        ? ' The registry has no such image. Use "Redeploy with a new build" to build it again.'
+        : freeDiskNote();
+      emit({ phase: 'fail', state: 'failed', line: `Pull failed: ${msg}.${hint}` });
       return { ok: false };
     }
   }

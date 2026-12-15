@@ -83,10 +83,10 @@ function DeployDialog({ project, service, image }: { project: string; service: s
   const [open, setOpen] = useState(false);
   const [tags, setTags] = useState<ImageRow[] | null>(null);
   const [tag, setTag] = useState<string | null>(null);
-  const live = items?.find((d) => d.state === 'live' && environmentOf(d).kind === 'production')?.sha;
+  const live = items?.find((d) => d.state === 'live' && environmentOf(d).kind === 'production')?.tag;
   // The newest production attempt, when it failed: that row is marked.
   const latest = items?.find((d) => environmentOf(d).kind === 'production');
-  const failed = latest?.state === 'failed' ? latest.sha : undefined;
+  const failed = latest?.state === 'failed' ? (latest.tag ?? latest.sha) : undefined;
 
   useEffect(() => {
     if (!open) return;

@@ -150,7 +150,7 @@ export default function DeploymentPage({ params }: { params: Promise<{ slug: str
                 type="button"
                 className={btn.primary}
                 disabled={busy(d.preview ? d.branch : null)}
-                onClick={() => deploy(slug, service, { tag: d.sha, ...(d.preview && { branch: d.branch }) })}
+                onClick={() => deploy(slug, service, { tag: d.tag ?? d.sha, ...(d.preview && { branch: d.branch }) })}
                 title="Deploys this same image again"
               >
                 <ArrowClockwise /> Retry

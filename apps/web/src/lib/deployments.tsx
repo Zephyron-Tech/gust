@@ -185,7 +185,7 @@ export function DeploymentsProvider({ children }: { children: ReactNode }) {
     (project, service, { rollbackOf, tag, branch }) => {
       const key = keyOf(project, service);
       if (busyIn(listsRef.current[key]?.items ?? null, branch)) return;
-      const version = rollbackOf?.sha ?? tag;
+      const version = rollbackOf ? (rollbackOf.tag ?? rollbackOf.sha) : tag;
       if (!version) return;
       void (async () => {
         const res = await fetch('/api/deployments', {

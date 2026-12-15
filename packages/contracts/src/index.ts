@@ -50,6 +50,8 @@ export const deployment = z.object({
   project: z.string(),
   service: z.string(),
   sha: z.string(),
+  /** The image tag that was deployed; `sha` is only its short display form when a commit is known. */
+  tag: z.string().optional(),
   message: z.string(),
   author: z.string(),
   branch: z.string(),

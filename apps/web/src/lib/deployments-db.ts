@@ -21,6 +21,7 @@ function toApi({ d, p, s, pb }: Row, logs: { ts: Date; phase: string; line: stri
     project: p,
     service: s,
     sha: d.commitSha ? d.commitSha.slice(0, 7) : d.tag,
+    tag: d.tag,
     message: d.message,
     author: d.author,
     branch: d.branch ?? pb,
