@@ -33,6 +33,7 @@ type ImageInfo = {
 };
 type ContainerInfo = { ImageID: string; Image?: string; Names?: string[] };
 
+const normalizeRef = (r: string) => r.replace(/^docker\.io\//, '').replace(/^library\//, '');
 const tagsOf = (i: ImageInfo) => (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>');
 const nameOf = (i: ImageInfo) => tagsOf(i)[0] ?? i.RepoDigests?.[0] ?? i.Id.replace('sha256:', '').slice(0, 12);
 
@@ -42,8 +43,19 @@ const nameOf = (i: ImageInfo) => tagsOf(i)[0] ?? i.RepoDigests?.[0] ?? i.Id.repl
  */
 export function classifyImages(images: ImageInfo[], containers: ContainerInfo[], deploying: { refs: string[]; ids: string[] }) {
   const usedBy = new Map<string, string>();
-  for (const c of containers) if (!usedBy.has(c.ImageID)) usedBy.set(c.ImageID, c.Names?.[0]?.replace(/^\//, '') ?? 'a container');
-  const unused = images.filter((i) => !usedBy.has(i.Id));
+  const nameOfContainer = (c: ContainerInfo) => c.Names?.[0]?.replace(/^\//, '') ?? 'a container';
+  for (const c of containers) if (!usedBy.has(c.ImageID)) usedBy.set(c.ImageID, nameOfContainer(c));
+  // With the containerd image store a container's ImageID can be the platform manifest while the image
+  // list shows the index digest, so ids alone miss some matches. The reference the container was made from
+  // (a tag, or an id) catches those.
+  const usedRef = new Map<string, string>();
+  for (const c of containers) if (c.Image) usedRef.set(normalizeRef(c.Image), nameOfContainer(c));
+  const holder = (i: ImageInfo) =>
+    usedBy.get(i.Id) ??
+    tagsOf(i)
+      .map((t) => usedRef.get(normalizeRef(t)))
+      .find(Boolean);
+  const unused = images.filter((i) => !holder(i));
   const keep = new Map<string, string>();
   for (const i of unused) {
     if (deploying.ids.includes(i.Id) || tagsOf(i).some((t) => deploying.refs.includes(t))) keep.set(i.Id, 'a deploy is using it right now');
@@ -51,7 +63,7 @@ export function classifyImages(images: ImageInfo[], containers: ContainerInfo[],
   // The base of an image that stays cannot go either.
   for (const i of images) {
     if (!i.ParentId) continue;
-    const childStays = usedBy.has(i.Id) || keep.has(i.Id);
+    const childStays = !!holder(i) || keep.has(i.Id);
     if (childStays && unused.some((u) => u.Id === i.ParentId) && !keep.has(i.ParentId))
       keep.set(i.ParentId, `it is the base layer of ${nameOf(i)}`);
   }

@@ -53,6 +53,22 @@ describe('classifyImages', () => {
     expect(plan.remove).toEqual([]);
     expect(plan.kept[0]).toMatchObject({ image: 'base:1', reason: 'it is the base layer of child:1' });
   });
+  it('treats an image as used when a container was made from its tag, whatever ids say', () => {
+    // containerd store: the container reports the platform manifest, the list shows the index digest.
+    const plan = classifyImages(
+      [image('index-digest', 'busybox:1.37.0-musl')],
+      [{ ImageID: 'manifest-digest', Image: 'busybox:1.37.0-musl' }],
+      { refs: [], ids: [] },
+    );
+    expect(plan.remove).toEqual([]);
+  });
+  it('matches docker.io/library names', () => {
+    const plan = classifyImages([image('x', 'redis:alpine')], [{ ImageID: 'y', Image: 'docker.io/library/redis:alpine' }], {
+      refs: [],
+      ids: [],
+    });
+    expect(plan.remove).toEqual([]);
+  });
   it('counts exactly what it removes', () => {
     const plan = classifyImages([image('a', null), image('b', 'x:1')], [], { refs: [], ids: [] });
     expect(plan.remove).toHaveLength(2);
