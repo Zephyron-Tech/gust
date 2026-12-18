@@ -93,7 +93,7 @@ runs:
     # The docker driver pushes Docker schema2 manifests, which Zot rejects (415).
     # The docker-container driver pushes OCI manifests, as the image workflow does.
     - name: Set up buildx
-      uses: docker/setup-buildx-action@v3
+      uses: docker/setup-buildx-action@v4
 
     - name: Build and push
       id: build
