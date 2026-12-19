@@ -72,10 +72,10 @@ export function parseRegistryKeep(raw: string | null): number | null {
   }
 }
 
-/** Image cleanup row: zot keeps the newest tags; each push makes two (latest and the SHA). */
+/** Image cleanup row: zot keeps the newest tags per repository; a push of the deploy action makes one. */
 export function imageCleanupValue(keepTags: number | null): string {
   if (keepTags === null) return NOT_SET;
-  return `registry keeps last ${Math.floor(keepTags / 2)} pushes (${keepTags} tags)`;
+  return `registry keeps the last ${keepTags} tags per repository`;
 }
 
 /**

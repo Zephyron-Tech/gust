@@ -69,7 +69,7 @@ describe('settings values come from configuration only', () => {
     expect(parseRegistryKeep('{"keepTags":null}')).toBeNull();
     expect(parseRegistryKeep('{"keepTags":"8"}')).toBeNull();
     expect(parseRegistryKeep(null)).toBeNull();
-    expect(imageCleanupValue(8)).toBe('registry keeps last 4 pushes (8 tags)');
+    expect(imageCleanupValue(4)).toBe('registry keeps the last 4 tags per repository');
     expect(imageCleanupValue(null)).toBe(NOT_SET);
   });
 

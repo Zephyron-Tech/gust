@@ -93,6 +93,6 @@ describe('ZOT_BASE retention', () => {
       policies: { keepTags: { mostRecentlyPushedCount: number }[] }[];
     };
     expect(retention.delay).toBe('24h');
-    expect(retention.policies[0]?.keepTags).toEqual([{ mostRecentlyPushedCount: 20 }]);
+    expect(retention.policies[0]?.keepTags).toEqual([{ mostRecentlyPushedCount: 4 }]);
   });
 });

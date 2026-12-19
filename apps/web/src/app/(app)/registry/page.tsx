@@ -25,7 +25,7 @@ export default async function RegistryPage() {
   ]);
   const canManage = user?.role === 'admin';
   const host = process.env.REGISTRY_DOMAIN ?? NOT_SET;
-  const retention = keep === null ? NOT_SET : `keeps last ${Math.floor(keep / 2)} pushes (${keep} tags)`;
+  const retention = keep === null ? NOT_SET : `keeps the last ${keep} tags per repository`;
 
   return (
     <div className="view-in space-y-10">

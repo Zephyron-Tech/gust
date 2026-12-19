@@ -77,7 +77,14 @@ export function renderZotConfig(base: ZotBase, projects: RegistryProject[], htpa
   return { distSpecVersion: '1.1.1', storage: base.storage, http, log: base.log };
 }
 
-/** The settings Zot runs with in production. Storage keeps the 20 newest pushed tags per repository. */
+/**
+ * Tags kept per repository. Gust's deploy action pushes one tag (the commit) per build, so this is also the
+ * number of versions a rollback can reach without a rebuild. Images are large (billing: 2.6 GB), and the
+ * registry shares a small disk with everything else.
+ */
+export const REGISTRY_KEEP_TAGS = 4;
+
+/** The settings Zot runs with in production. Storage keeps the newest pushed tags per repository. */
 export const ZOT_BASE: ZotBase = {
   storage: {
     rootDirectory: '/var/lib/registry',
@@ -86,7 +93,7 @@ export const ZOT_BASE: ZotBase = {
     gcInterval: '24h',
     retention: {
       delay: '24h',
-      policies: [{ repositories: ['**'], deleteReferrers: true, keepTags: [{ mostRecentlyPushedCount: 20 }] }],
+      policies: [{ repositories: ['**'], deleteReferrers: true, keepTags: [{ mostRecentlyPushedCount: REGISTRY_KEEP_TAGS }] }],
     },
   },
   http: { address: '0.0.0.0', port: '5000', realm: 'gust', auth: { failDelay: 1 } },
