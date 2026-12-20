@@ -10,7 +10,7 @@ import { prune, usage } from './cleanup';
 import { deploy } from './deploy';
 import { docker } from './docker';
 import { monitoredContainers, traefikUp } from './monitor';
-import { actOnObserved, listObserved, observedContainer, STACK_NAME } from './observed';
+import { actOnObserved, listObserved, observedContainer, removeObserved, STACK_NAME } from './observed';
 import { reloadRegistry } from './registry';
 import { traefikConfig } from './routing';
 import { removeBranch, stopService } from './service-control';
@@ -69,6 +69,15 @@ for (const action of ['restart', 'stop', 'start'] as const) {
     return c.json({ ok: true, containers });
   });
 }
+
+// Removes an observed stack's containers (and, on request, its named volumes). Never Gust's own or a managed one.
+app.delete('/v1/observed/:project', async (c) => {
+  const project = c.req.param('project');
+  if (!STACK_NAME.test(project)) return c.json({ error: 'Not an observed stack' }, 404);
+  const result = await removeObserved(project, c.req.query('volumes') === '1');
+  if (!result) return c.json({ error: 'Not an observed stack' }, 404);
+  return c.json({ ok: true, ...result });
+});
 
 // Stops a service by hand: its running containers in the scope (production, previews or all).
 app.post('/v1/services/:project/:service/stop', async (c) => {

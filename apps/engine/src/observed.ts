@@ -212,3 +212,52 @@ export async function actOnObserved(project: string, action: StackAction): Promi
 
 /** Restarts every container of a stack. Returns the container names, or null when no such stack is observed. */
 export const restartObserved = (project: string) => actOnObserved(project, 'restart');
+
+/** The named volumes Compose created for a project: only those, never a volume another stack or Gust owns. */
+function composeVolumesOf(info: Dockerode.ContainerInspectInfo, project: string): string[] {
+  return (info.Mounts ?? [])
+    .filter((m) => m.Type === 'volume' && m.Name)
+    .map((m) => m.Name as string)
+    .filter((name) => name.startsWith(`${project}_`));
+}
+
+export type RemovedStack = { containers: string[]; volumes: string[]; volumesKept: string[] };
+
+/**
+ * Removes every container of an observed stack. Named volumes of the project stay unless
+ * `volumes` is set, because they hold the stack's data. The Compose folder on the host is
+ * never touched (the engine has no access to it). Null when no such stack is observed.
+ */
+export async function removeObserved(project: string, volumes: boolean): Promise<RemovedStack | null> {
+  if (!STACK_NAME.test(project)) return null;
+  const items = await observedContainers(project);
+  if (items.length === 0) return null;
+
+  const volumeNames = new Set<string>();
+  for (const x of items) {
+    const info = await docker
+      .getContainer(x.Id)
+      .inspect()
+      .catch(() => null);
+    if (info) for (const v of composeVolumesOf(info, project)) volumeNames.add(v);
+  }
+
+  for (const x of items) await docker.getContainer(x.Id).remove({ force: true, v: false });
+
+  const removed: string[] = [];
+  const kept: string[] = [];
+  for (const name of volumeNames) {
+    if (!volumes) {
+      kept.push(name);
+      continue;
+    }
+    try {
+      await docker.getVolume(name).remove();
+      removed.push(name);
+    } catch {
+      kept.push(name);
+    }
+  }
+  forgetObserved();
+  return { containers: items.map(serviceName), volumes: removed, volumesKept: kept };
+}

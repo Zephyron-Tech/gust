@@ -72,3 +72,11 @@ describe('databaseOf', () => {
     expect(databaseOf('postgres-exporter')).toBe('postgres');
   });
 });
+
+describe('removeObserved', () => {
+  it('refuses a name that is not a Compose project name', async () => {
+    const { removeObserved } = await import('./observed');
+    expect(await removeObserved('../gust', true)).toBeNull();
+    expect(await removeObserved('Gust', false)).toBeNull();
+  });
+});

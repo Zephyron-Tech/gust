@@ -3,6 +3,7 @@
 import type { ObservedContainer, ObservedStack } from '@gust/contracts';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DeleteObserved } from '@/components/DeleteObserved';
 import { RefreshButton, withMinimumSpin } from '@/components/RefreshButton';
 import { btn, Code, cx, PageHead, Panel, Table, Tag, Td } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
@@ -122,6 +123,8 @@ export function ObservedDetail({ name }: { name: string }) {
               <ContainerRow key={c.id} c={c} admin={admin} onLogs={() => setLogOf(c.id)} />
             ))}
           </Table>
+
+          {admin ? <DeleteObserved name={name} path={stack.path} /> : null}
 
           {logOf && admin ? (
             <Logs id={logOf} name={stack.containers.find((c) => c.id === logOf)?.name ?? ''} onClose={() => setLogOf(null)} />

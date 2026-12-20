@@ -34,6 +34,7 @@ const EXPECTED: Record<string, Level> = {
   'GET /api/github/repos/[owner]/[name]': 'admin',
   'GET /api/observed': 'member',
   'POST /api/observed/[project]/[action]': 'admin',
+  'DELETE /api/observed/[project]': 'admin',
   'GET /api/observed/containers/[id]/logs': 'admin',
   'GET /api/projects': 'member',
   'POST /api/projects': 'admin',
